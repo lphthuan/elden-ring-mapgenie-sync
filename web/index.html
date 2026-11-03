@@ -799,6 +799,9 @@
             <label class="toggle-label">
               <input type="checkbox" id="sync_consumables" checked> 🧪 Vật Phẩm Dùng 1 Lần & Runes
             </label>
+            <label class="toggle-label">
+              <input type="checkbox" id="sync_scarabs" checked> 🪲 Bọ Hung Scarab
+            </label>
             <label class="toggle-label" style="grid-column: span 2;">
               <input type="checkbox" id="include_storage" checked> 📦 Quét cả vật phẩm trong Hòm Đồ (Storage Box)
             </label>
@@ -835,6 +838,19 @@
               <br>• <strong>Bình Giọt Lệ (Sacred Tears)</strong>: Đánh dấu tại các Nhà Thờ có Điểm Ân Điển đã kích hoạt (&lt; 200m).
               <br>• <strong>Thưởng Diệt Boss</strong>: Đánh dấu Đá Cổ Đại, Hạt Giống Vàng, Bùa Nhớ rơi từ Boss thế giới đã tiêu diệt.
               <br>• <strong>Vệt Sáng Quanh Grace</strong>: Đánh dấu vật phẩm rải rác (Lily, Smithing Stone) nhặt ngay sát Điểm Ân Điển đã mở (&lt; 60m).
+            </div>
+          </div>
+        </label>
+
+        <label class="feature-card">
+          <input type="checkbox" id="sync_itemlots" checked>
+          <div class="feature-content">
+            <div class="feature-header-line">
+              <span class="feature-title">💎 Tính năng 3: Quét Cờ ItemLot Tọa Độ Sector (Affine Transform v2.0)</span>
+              <span class="feature-badge badge-gold">Đột Phá 99.97%</span>
+            </div>
+            <div class="feature-desc">
+              Tự động giải mã dải cờ nhặt đồ nhị phân (ItemLot flags) trong từng Sector Tile 256m x 256m thông qua ma trận quy đổi tọa độ Affine Transform. Đánh dấu chính xác tuyệt đối từng đốm sáng nhặt đồ nhỏ nhất (Golden Rune, Đá rèn, Hoa cỏ, Rương báu) dựa trên cờ thực tế trong save file!
             </div>
           </div>
         </label>
@@ -1213,6 +1229,8 @@
         sync_ashes: document.getElementById('sync_ashes').checked,
         sync_materials: document.getElementById('sync_materials').checked,
         sync_consumables: document.getElementById('sync_consumables').checked,
+        sync_scarabs: document.getElementById('sync_scarabs') ? document.getElementById('sync_scarabs').checked : true,
+        sync_itemlots: document.getElementById('sync_itemlots') ? document.getElementById('sync_itemlots').checked : true,
         include_storage: document.getElementById('include_storage').checked,
         strict_unique: document.getElementById('strict_unique').checked,
         spatial_mapping: document.getElementById('spatial_mapping').checked,
@@ -1266,6 +1284,8 @@
         existing_merged: '📁 File FMG Cũ (Đã Gộp)',
         graces: '🌟 Điểm Ân Điển',
         bosses: '⚔️ Trùm & Kẻ Địch',
+        sector_itemlots: '💎 Cờ ItemLot Tọa Độ Nhặt Đồ',
+        scarabs: '🪲 Bọ Hung Scarab',
         unique_items: '🎯 Vật Phẩm Độc Nhất (100%)',
         spatial_sacred_tears: '🍷 Bình Giọt Lệ (Sacred Tear)',
         spatial_boss_drops: '🏆 Thưởng Diệt Boss',

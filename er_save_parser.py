@@ -315,17 +315,33 @@ class EldenRingSave:
 
         raw_flags = r.bytes(EVENT_FLAGS_LEN)
 
+        # Precompute all active flags for O(1) instant lookup and sector extraction
+        active_flags = set()
+        active_sectors = {} # (area, tx, ty) -> list[int]
+        for block, mult in self.bst.items():
+            base_offset = mult * 125
+            if base_offset + 125 > len(raw_flags):
+                continue
+            block_bytes = raw_flags[base_offset:base_offset + 125]
+            for b_idx, byte_val in enumerate(block_bytes):
+                if byte_val:
+                    for bit in range(8):
+                        if byte_val & (1 << (7 - bit)):
+                            fid = block * 1000 + b_idx * 8 + bit
+                            active_flags.add(fid)
+                            s = str(fid)
+                            if len(s) == 10:
+                                try:
+                                    area = int(s[0:2])
+                                    tx = int(s[2:4])
+                                    ty = int(s[4:6])
+                                    sub = int(s[6:])
+                                    active_sectors.setdefault((area, tx, ty), []).append(sub)
+                                except ValueError:
+                                    pass
+
         def is_flag_active(flag_id: int) -> bool:
-            block = flag_id // 1000
-            if block not in self.bst:
-                return False
-            mult = self.bst[block]
-            index = flag_id % 1000
-            byte_offset = mult * 125 + (index // 8)
-            bit_pos = 7 - (index % 8)
-            if byte_offset >= len(raw_flags):
-                return False
-            return (raw_flags[byte_offset] & (1 << bit_pos)) != 0
+            return flag_id in active_flags
 
         return {
             'slot_index': slot_idx,
@@ -338,5 +354,8 @@ class EldenRingSave:
             'key_items': key_items,
             'storage_common': storage_common,
             'storage_key': storage_key,
-            'is_flag_active': is_flag_active
+            'is_flag_active': is_flag_active,
+            'active_flags': active_flags,
+            'active_sectors': active_sectors,
+            'raw_flags': raw_flags
         }

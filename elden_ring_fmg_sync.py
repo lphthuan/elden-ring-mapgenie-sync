@@ -31,6 +31,8 @@ def main():
     parser.add_argument("--output", type=str, default=None, help="File JSON xuất ra")
     parser.add_argument("--no-materials", action="store_true", help="Vô hiệu hóa quét vật liệu (Materials: đá rèn, hoa hầm mộ, thảo mộc hiếm)")
     parser.add_argument("--no-consumables", action="store_true", help="Vô hiệu hóa quét vật phẩm dùng một lần (Consumables: Runes, Rune Arcs, Ammunition)")
+    parser.add_argument("--no-itemlots", action="store_true", help="Vô hiệu hóa quét cờ ItemLot theo Sector tọa độ Affine Transform")
+    parser.add_argument("--no-scarabs", action="store_true", help="Vô hiệu hóa quét Bọ hung Teardrop Scarabs")
     parser.add_argument("--no-strict-unique", action="store_true", help="Vô hiệu hóa Strict Unique Mode (quét cả vật phẩm rơi ở nhiều nơi)")
     parser.add_argument("--no-spatial", action="store_true", help="Vô hiệu hóa Spatial Mapping (không quét Sacred Tears theo Church Grace, Boss drop và Grace pickups)")
     parser.add_argument("--web", action="store_true", help="Chạy giao diện Web (mặc định nếu không truyền tham số)")
@@ -81,6 +83,8 @@ def main():
         'sync_ashes': True,
         'sync_materials': not args.no_materials,
         'sync_consumables': not args.no_consumables,
+        'sync_scarabs': not args.no_scarabs,
+        'sync_itemlots': not args.no_itemlots,
         'strict_unique': not args.no_strict_unique,
         'spatial_mapping': not args.no_spatial,
         'merge_mode': args.merge_mode,

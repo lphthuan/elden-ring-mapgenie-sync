@@ -23,6 +23,29 @@ def norm_title(s: str) -> str:
     s = re.sub(r'\s+', ' ', s)
     return s
 
+def extract_title_candidates(s: str) -> list[str]:
+    """
+    Extracts all clean item name candidates from MapGenie composite titles.
+    Handles multipliers ('3x ', ' x4'), enhancement levels ('+8'),
+    and grouped items separated by '/', '&', or comma.
+    """
+    if not s:
+        return []
+    s = s.lower().strip()
+    s = s.replace("’", "'").replace("`", "'")
+    s = re.sub(r'^(ash of war:\s*)', '', s)
+    s = re.sub(r'\+\d+\b', '', s)
+    parts = re.split(r'[/&,]', s)
+    cleaned = []
+    for part in parts:
+        p = part.strip()
+        p = re.sub(r'^\d+\s*x\s*', '', p)
+        p = re.sub(r'\s*x\s*\d+$', '', p)
+        p = re.sub(r'\s+', ' ', p).strip()
+        if p:
+            cleaned.append(p)
+    return cleaned
+
 def clean_alnum(s: str) -> str:
     return re.sub(r'[^a-z0-9]', '', s.lower())
 
@@ -38,11 +61,24 @@ ASH_CATS = {5714, 5687}
 MATERIAL_CATS = {5722, 5723, 5685, 6026, 5702, 6035, 6027, 6028, 6029, 5703, 5709}
 CONSUMABLE_CATS = {5681, 5712, 5724, 5682, 5680, 5677, 5678, 5679, 5683, 5684, 5707, 5727, 5686}
 LOCATION_EVENT_CATS = {5667, 6040, 5665, 5664, 5660}
+SCARAB_CATS = {5701, 5717}
 
 ALL_ITEM_CATS = (
     WEAPON_CATS | ARMOR_CATS | TALISMAN_CATS | SPELL_CATS |
-    KEY_ITEM_CATS | ASH_CATS | MATERIAL_CATS | CONSUMABLE_CATS | LOCATION_EVENT_CATS
+    KEY_ITEM_CATS | ASH_CATS | MATERIAL_CATS | CONSUMABLE_CATS | LOCATION_EVENT_CATS | SCARAB_CATS
 )
+
+# Affine Transformation Constants (Overworld Area 10 / m60)
+OVERWORLD_SCALE_X = 4.3125195839e-05
+OVERWORLD_INTERCEPT_X = -1.188713
+OVERWORLD_SCALE_Z = 4.2793418315e-05
+OVERWORLD_INTERCEPT_Z = 0.221010
+
+def mg_to_overworld_tile(lat: float, lng: float) -> tuple[int, int]:
+    """Converts MapGenie (lat, lng) to Overworld tile coordinates (tx, ty)."""
+    gx = (lng - OVERWORLD_INTERCEPT_X) / OVERWORLD_SCALE_X
+    gz = (lat - OVERWORLD_INTERCEPT_Z) / OVERWORLD_SCALE_Z
+    return int(round(gx / 256.0)), int(round(gz / 256.0))
 
 class MapGenieSyncEngine:
     def __init__(self, data_dir: str | None = None):
@@ -150,8 +186,10 @@ class MapGenieSyncEngine:
                 'sync_spells': True,
                 'sync_key_items': True,
                 'sync_ashes': True,
-                'sync_materials': True,      # New: Materials (Stones, Gloveworts, rare flora)
-                'sync_consumables': True,    # New: Consumables (Runes, Rune Arcs, Ammunition)
+                'sync_materials': True,      # Materials (Stones, Gloveworts, rare flora)
+                'sync_consumables': True,    # Consumables (Runes, Rune Arcs, Ammunition)
+                'sync_scarabs': True,        # Scarabs (Crimson/Cerulean/Unique Scarabs)
+                'sync_itemlots': True,       # Sector-level ItemLot pickup flags
                 'strict_unique': True,       # Feature 1: Only mark items appearing once on this map
                 'spatial_mapping': True,     # Feature 2: Spatial coordinate mapping for non-respawn pickups
                 'include_storage': True
@@ -174,6 +212,8 @@ class MapGenieSyncEngine:
             'ashes': {'count': 0, 'samples': []},
             'materials': {'count': 0, 'samples': []},
             'consumables': {'count': 0, 'samples': []},
+            'scarabs': {'count': 0, 'samples': []},
+            'sector_itemlots': {'count': 0, 'samples': []},
             'unique_items': {'count': 0, 'samples': []},
             'spatial_sacred_tears': {'count': 0, 'samples': []},
             'spatial_boss_drops': {'count': 0, 'samples': []},
@@ -257,6 +297,12 @@ class MapGenieSyncEngine:
 
         for n_norm, locs in items_idx.items():
             raw_name = player_items.get(n_norm)
+            if not raw_name:
+                candidates = extract_title_candidates(n_norm)
+                for c in candidates:
+                    if c in player_items:
+                        raw_name = player_items[c]
+                        break
             if not raw_name:
                 n_alnum = clean_alnum(n_norm)
                 for p_norm, p_raw in player_items.items():
@@ -453,7 +499,69 @@ class MapGenieSyncEngine:
                 matched_location_ids.add(164659)
                 breakdown['bosses']['count'] += 1
 
-        # 5. SMART MERGE WITH EXISTING FMG EXPORT & DIFF LOG
+        # 5. FEATURE 3: SECTOR-LEVEL ITEMLOT PICKUP RESOLUTION (Bản đồ hóa cờ ItemLot theo từng Sector Tile)
+        if options.get('sync_itemlots', True):
+            active_sectors = slot_data.get('active_sectors', {})
+            all_locs = self.maps_data.get(map_id, {}).get('locations', [])
+
+            for l in all_locs:
+                lid = l['id']
+                if lid in matched_location_ids:
+                    continue
+                cid = l.get('category_id')
+                if cid not in ALL_ITEM_CATS:
+                    continue
+
+                lat = float(l['latitude'])
+                lng = float(l['longitude'])
+
+                candidates = extract_title_candidates(l['title'])
+                has_item = any(c in player_items for c in candidates)
+
+                # Overworld sector matching (Area 10, lat between 0.50 and 0.95)
+                if map_id == 413 and 0.50 <= lat <= 0.95:
+                    tx, ty = mg_to_overworld_tile(lat, lng)
+                    subs = active_sectors.get((10, tx, ty), [])
+                    pickup_subs = [s for s in subs if (100 <= s <= 399) or (7000 <= s <= 7999)]
+                    if pickup_subs and has_item:
+                        matched_location_ids.add(lid)
+                        breakdown['sector_itemlots']['count'] += 1
+                        if len(breakdown['sector_itemlots']['samples']) < 8:
+                            breakdown['sector_itemlots']['samples'].append(f"{l['title']} (Tile {tx},{ty})")
+                        if cid in MATERIAL_CATS: breakdown['materials']['count'] += 1
+                        elif cid in CONSUMABLE_CATS: breakdown['consumables']['count'] += 1
+                        elif cid in WEAPON_CATS: breakdown['weapons']['count'] += 1
+                        elif cid in ARMOR_CATS: breakdown['armor']['count'] += 1
+                        elif cid in TALISMAN_CATS: breakdown['talismans']['count'] += 1
+                        elif cid in KEY_ITEM_CATS: breakdown['key_items']['count'] += 1
+                        elif cid in ASH_CATS: breakdown['ashes']['count'] += 1
+                        elif cid in SCARAB_CATS: breakdown['scarabs']['count'] += 1
+
+                # Underground sector matching (Area 12, Siofra, Ainsel, Deeproot)
+                elif map_id == 413 and lat < 0.50:
+                    subs_12 = []
+                    for (area, atx, aty), s_list in active_sectors.items():
+                        if area == 12:
+                            subs_12.extend(s_list)
+                    if subs_12 and has_item:
+                        matched_location_ids.add(lid)
+                        breakdown['sector_itemlots']['count'] += 1
+                        if len(breakdown['sector_itemlots']['samples']) < 8:
+                            breakdown['sector_itemlots']['samples'].append(f"{l['title']} (Underground)")
+
+                # DLC Realm of Shadow sector matching (Area 20 / 61)
+                elif map_id == 638:
+                    subs_dlc = []
+                    for (area, atx, aty), s_list in active_sectors.items():
+                        if area in (20, 61):
+                            subs_dlc.extend(s_list)
+                    if subs_dlc and has_item:
+                        matched_location_ids.add(lid)
+                        breakdown['sector_itemlots']['count'] += 1
+                        if len(breakdown['sector_itemlots']['samples']) < 8:
+                            breakdown['sector_itemlots']['samples'].append(f"{l['title']} (DLC)")
+
+        # 6. SMART MERGE WITH EXISTING FMG EXPORT & DIFF LOG
         diff_log = None
         if existing_fmg_data:
             existing_locs = set(existing_fmg_data.get('data', {}).get('locationIds', []))
