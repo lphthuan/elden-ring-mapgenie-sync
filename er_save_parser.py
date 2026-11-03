@@ -225,6 +225,7 @@ class EldenRingSave:
 
         # GaItem mapping
         gaitem_map = {}
+        weapon_gem_handles = {}
         gaitem_count = 0x13fe if version <= 81 else 0x1400
         for _ in range(gaitem_count):
             handle = r.u32()
@@ -235,7 +236,10 @@ class EldenRingSave:
                 if masked != 0xc0000000:
                     r.skip(8)
                 if masked == 0x80000000:
-                    r.skip(5)
+                    gem_handle = r.u32()
+                    r.skip(1)
+                    if gem_handle != 0:
+                        weapon_gem_handles[handle] = gem_handle
 
         pgd_start = r.pos
         # PlayerGameData
@@ -246,7 +250,19 @@ class EldenRingSave:
         name = r.bytes(32).decode('utf-16le', errors='ignore').split('\0')[0]
 
         r.seek(pgd_start + 0x1B0)
-        r.skip(13 * 16 + 0x58 + 0x1C + 0x58 + 88)
+        r.skip(13 * 16 + 0x58 + 0x1C)
+
+        # Direct equipped item IDs (22 * u32)
+        direct_equip_ids = [r.u32() for _ in range(22)]
+
+        # chr_asm2 (88 bytes: 10 arms/ammo + skip 8 + 4 armors + skip 4 + 4 talismans + skip 4)
+        chr_handles = []
+        for _ in range(10): chr_handles.append(r.u32())
+        r.skip(8)
+        for _ in range(4): chr_handles.append(r.u32())
+        r.skip(4)
+        for _ in range(4): chr_handles.append(r.u32())
+        r.skip(4)
 
         # Common Held Inventory
         common_count = r.u32()
@@ -297,8 +313,32 @@ class EldenRingSave:
                 raw_id = gaitem_map.get(handle, handle)
                 storage_key.append({'handle': handle, 'id': raw_id, 'qty': qty})
 
+        # Storage Key ends. Next is 8 bytes unk, then full 64-slot gesture table (0x100 = 256 bytes)
+        r.skip(8)
+        gestures_raw = [r.u32() for _ in range(64)]
+        owned_gestures = [g for g in gestures_raw if g != 0 and g != 0xFFFFFFFE and (g & 1) == 1]
+
+        # Resolve equipped items (both direct item IDs and resolved chr_asm2 handles)
+        equipped_items = []
+        for eid in direct_equip_ids:
+            if eid != 0 and eid != 0xFFFFFFFF:
+                equipped_items.append(eid)
+        for h in chr_handles:
+            if h != 0 and h != 0xFFFFFFFF:
+                raw_id = gaitem_map.get(h, h)
+                clean_id = raw_id & 0x0FFFFFFF
+                if clean_id != 0 and clean_id != 0xFFFFFFFF and clean_id not in equipped_items:
+                    equipped_items.append(clean_id)
+
+        # Resolve weapon-infused Ashes of War (gem_gaitem_handle)
+        weapon_gems = []
+        for w_h, g_h in weapon_gem_handles.items():
+            raw_gem = gaitem_map.get(g_h, g_h)
+            clean_gem = raw_gem & 0x0FFFFFFF
+            if clean_gem > 0:
+                weapon_gems.append(clean_gem // 100)
+
         # Skip to Event Flags
-        r.skip(8 + 256)
         reg_count = r.u32()
         r.skip(reg_count * 4 + 0x28 + 1 + 0x44 + 8 + 4)
         menu_prof_size = r.u32()
@@ -354,6 +394,9 @@ class EldenRingSave:
             'key_items': key_items,
             'storage_common': storage_common,
             'storage_key': storage_key,
+            'equipped_items': equipped_items,
+            'weapon_gems': weapon_gems,
+            'owned_gestures': owned_gestures,
             'is_flag_active': is_flag_active,
             'active_flags': active_flags,
             'active_sectors': active_sectors,

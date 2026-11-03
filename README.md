@@ -14,12 +14,20 @@ A standalone, zero-dependency Python tool to parse PC Elden Ring save files (`ER
   High-precision mathematical conversion between Elden Ring in-game world coordinates $(X, Z)$ and MapGenie $(\text{Lat}, \text{Lng})$ projection with sub-tile (~15m) accuracy.
 - 💎 **Sector-Level ItemLot Resolution Engine**:
   Decodes active binary open-world pickup event flags (`10XXYYZZZZ`) across each $256\text{m} \times 256\text{m}$ sector tile. Accurately identifies every single field pickup, corpse loot, Golden Rune, Smithing Stone, and treasure chest in The Lands Between.
+- 👋 **Gestures & Emotes Tracking**:
+  Direct decoding of the 64-slot gesture array at `storageInventory + 8` to automatically mark all acquired gestures and emotes.
+- 🗡️ **Equipped Gear & Infused Ashes of War**:
+  Resolves currently equipped armaments, armor, talismans, and weapon-infused Ashes of War (`chr_asm2` & `gem_gaitem_handle` mapped through `SwordArtsParam.txt`).
+- 🛒 **Merchant Locations & Purchased Stock**:
+  Auto-detects active nomadic merchants and matches purchased recipes, cookbooks, pots, and keys.
+- 📊 **Inverted Save-First Merge Breakdown**:
+  Clear transparent reporting taking current save scan as the primary truth + explicit `+X từ file cũ` delta added per category.
 - 🪲 **Teardrop Scarabs Tracking**:
   Full detection and marking of Crimson, Cerulean, Ash of War, and Somber/Smithing Stone scarabs.
 - 🔍 **Composite Title & Multiplier Normalizer**:
   Intelligently handles stack prefixes/suffixes (`3x`, `x4`, `5 x`), equipment reinforcement tiers (`+8`, `+5`), and compound names (`/`, `&`, `,`), achieving instant match on 117+ previously skipped items.
 - 📈 **Massive Location Detection Leap**:
-  Auto-detected locations jump from ~1,020 to **2,485+ points** on The Lands Between (Map 413, +143% increase) and **342+ points** on Realm of Shadow DLC (Map 638).
+  Auto-detected locations jump from ~1,020 to **2,530+ points** on The Lands Between (Map 413) and **342+ points** on Realm of Shadow DLC (Map 638).
 - ⚡ **Ultra-Fast In-Memory Engine**:
   Precomputed BST event block hash sets parse over 50,000 flags in under 100ms.
 

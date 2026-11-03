@@ -12,19 +12,31 @@ Công cụ độc lập giải mã file save của Elden Ring PC (`ER0000.sl2`),
 2. **Động cơ Quét Cờ ItemLot Theo Phân Vùng Tọa Độ (Sector-level ItemLot Engine)**:
    - Tự động bóc tách và giải mã toàn bộ dải cờ nhị phân sự kiện nhặt đồ (`10XXYYZZZZ`) trong save game.
    - Quét và đánh dấu chính xác từng đốm sáng nhặt đồ ngoài thế giới (Đá rèn, Hạt vàng Golden Runes, Sách nấu ăn, Tro tàn chiến tranh, Thảo mộc, Rương kho báu, Đồ nhặt trên xác chết).
-3. **Bộ Chuẩn Hóa Tiêu Đề & Số Lượng Thông Minh (Composite Title & Multiplier Normalizer)**:
+3. **Quét Cử Chỉ & Điệu Bộ (Gestures & Emotes)**:
+   - Tự động bóc tách mảng nhị phân 64 ô cử chỉ tại offset `storageInventory + 8` trong save game, đánh dấu chính xác các cử chỉ đã học được trên bản đồ.
+4. **Quét Trang Bị Đang Mặc & Tro Tàn Đang Ép Lên Vũ Khí**:
+   - Giải mã `direct_equip_ids` và mảng đối tượng `chr_asm2` để nhận diện tất cả vũ khí, khiên, giáp trụ, bùa hộ mệnh đang mặc trên người.
+   - Trích xuất handle `gem_gaitem_handle` trên vũ khí ép tro tàn và tra cứu trực tiếp qua bảng `SwordArtsParam.txt`.
+5. **Đồng Bộ Thương Nhân & Vật Phẩm Đã Mua**:
+   - Tự động đánh dấu các thương nhân du mục (`category 5694`) đã ghé thăm gần các Grace đã kích hoạt.
+   - Đối chiếu các sách công thức, bình gỉ, hộp chế tạo và chìa khóa đã mua từ thương nhân.
+6. **Thống Kê Gộp Điểm Chuẩn Xác & Minh Bạch Theo Chiều Xuôi (Save-First Inverted Merge)**:
+   - Lấy số lượng quét trực tiếp từ file Save mới làm gốc chuẩn ($S$).
+   - Thể hiện rõ ràng từng danh mục: `Số lượng từ Save + X vị trí khác từ file cũ ➔ Tổng cộng sau gộp`.
+   - Phân loại 100% các điểm vào đúng nhóm danh mục tương ứng.
+7. **Bộ Chuẩn Hóa Tiêu Đề & Số Lượng Thông Minh (Composite Title & Multiplier Normalizer)**:
    - Xử lý thông minh các tiền tố/hậu tố số lượng của MapGenie (ví dụ: `Smithing Stone [1] x3`, `3x Large Glintstone Scrap`, `Banished Knight's Halberd +8`).
    - Tách các tên gộp dấu gạch chéo `/`, dấu `&` hoặc dấu phẩy `,`, khớp ngay lập tức hơn 117+ vật phẩm từng bị bỏ lỡ ở các bản cũ.
-4. **Hỗ trợ Bọ Hung Scarab (Teardrop Scarabs)**:
+8. **Hỗ trợ Bọ Hung Scarab (Teardrop Scarabs)**:
    - Quét và đánh dấu đầy đủ các loại bọ hung: Hồi bình máu (Crimson), hồi bình mana (Cerulean), rơi Tro tàn (Ash of War) và rơi Đá rèn (Smithing/Somber Stone).
-5. **Mở rộng hỗ trợ Vùng Đất Ngầm & DLC Shadow of the Erdtree**:
+9. **Mở rộng hỗ trợ Vùng Đất Ngầm & DLC Shadow of the Erdtree**:
    - Quét chuẩn xác các khu vực ngầm: Sông Siofra, Sông Ainsel, Vực Sâu Cội Rễ (Deeproot Depths).
    - Hỗ trợ toàn diện bản đồ DLC Realm of Shadow (Map 638).
-6. **Số Lượng Điểm Quét Tăng Vượt Trội**:
-   - Map The Lands Between (Map 413): Tăng từ ~1,020 lên **hơn 2,485 điểm** (+143%).
-   - Map DLC Realm of Shadow (Map 638): Tăng từ 35 lên **hơn 342 điểm**.
-7. **Tốc độ xử lý siêu tốc**:
-   - Cây nhị phân BST nạp và tra cứu hơn 50.000 cờ sự kiện chỉ trong chưa đầy 100ms.
+10. **Số Lượng Điểm Quét Tăng Vượt Trội**:
+    - Map The Lands Between (Map 413): Tăng từ ~1,020 lên **hơn 2,530 điểm**.
+    - Map DLC Realm of Shadow (Map 638): Tăng từ 35 lên **hơn 342 điểm**.
+11. **Tốc độ xử lý siêu tốc**:
+    - Cây nhị phân BST nạp và tra cứu hơn 50.000 cờ sự kiện chỉ trong chưa đầy 100ms.
 
 ---
 

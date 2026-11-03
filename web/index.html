@@ -674,6 +674,11 @@
       font-weight: 600;
     }
 
+    .subtext-save {
+      color: var(--gold-light);
+      font-weight: 600;
+    }
+
     .subtext-added {
       color: #38ef7d;
       font-weight: 700;
@@ -1011,8 +1016,8 @@
         </div>
 
         <div id="diffAddedList" style="display: none; flex-direction: column; gap: 6px; margin-top: 4px;">
-          <div style="font-size: 12px; font-weight: 700; color: var(--cyan); display: flex; align-items: center; gap: 6px;">
-            <span>✨</span> Các vị trí mới phát hiện từ Save được bổ sung:
+          <div style="font-size: 12px; font-weight: 700; color: var(--cyan); display: flex; align-items: center; gap: 6px;" id="diffAddedTitle">
+            <span>✨</span> Các vị trí khác từ file cũ được kết hợp bổ sung:
           </div>
           <div id="diffAddedSamplesContainer" style="display: flex; flex-wrap: wrap; gap: 6px;">
             <!-- Injected via JS -->
@@ -1339,7 +1344,7 @@
       const isMerged = data.merge_info && data.merge_info.is_merged;
       let summaryText = `Nhân vật: ${data.character_name} (Level ${data.level}) • Bản đồ: ${data.map_name}`;
       if (isMerged) {
-        summaryText += ` • Đã gộp thành công: ${data.merge_info.old_count.toLocaleString()} vị trí cũ + ${data.merge_info.added_count.toLocaleString()} vị trí mới từ Save`;
+        summaryText += ` • Quét từ Save: ${data.merge_info.save_count.toLocaleString()} vị trí + ${data.merge_info.extra_from_old_count.toLocaleString()} vị trí khác từ file cũ ➔ Tổng cộng ${data.merge_info.final_count.toLocaleString()} vị trí`;
       }
       document.getElementById('resultCharSummary').textContent = summaryText;
 
@@ -1361,7 +1366,7 @@
           <span style="opacity: 0.3;">•</span>
           <span>🌟 Điểm Ân Điển: <strong>${(data.engine_stats.graces || 0).toLocaleString()}</strong></span>
           <span style="opacity: 0.3;">•</span>
-          <span>🪲 Bọ Hung Scarab: <strong>${(data.engine_stats.scarabs || 0).toLocaleString()}</strong></span>
+          <span>👋 Cử Chỉ: <strong>${(data.engine_stats.gestures || 0).toLocaleString()}</strong></span>
         `;
         engineBar.style.display = 'flex';
       } else {
@@ -1373,7 +1378,7 @@
 
       for (const [key, item] of Object.entries(data.breakdown || {})) {
         if (!item) continue;
-        if (item.count <= 0 && (!isMerged || item.old_count <= 0)) continue;
+        if (item.count <= 0 && (!isMerged || (item.save_count <= 0 && item.extra_old_count <= 0))) continue;
 
         const card = document.createElement('div');
         card.className = 'breakdown-card';
@@ -1382,13 +1387,15 @@
         let subtextHtml = '';
 
         if (isMerged) {
-          if (item.added_count > 0) {
-            badgeHtml = `<span class="badge-added">+${item.added_count.toLocaleString()}</span>`;
-            subtextHtml = `<div class="breakdown-subtext"><span class="subtext-old">${item.old_count.toLocaleString()} cũ</span> ➔ <span class="subtext-final">${item.count.toLocaleString()} sau gộp</span> <strong class="subtext-added">(+${item.added_count.toLocaleString()})</strong></div>`;
+          if (item.extra_old_count > 0) {
+            badgeHtml = `<span class="badge-added">+${item.extra_old_count.toLocaleString()} từ file cũ</span>`;
+            subtextHtml = `<div class="breakdown-subtext"><span class="subtext-save">${item.save_count.toLocaleString()} từ Save</span> + <span class="subtext-old">${item.extra_old_count.toLocaleString()} từ file cũ</span> ➔ <strong class="subtext-final">${item.count.toLocaleString()}</strong></div>`;
           } else {
             badgeHtml = `<span class="badge-neutral">+0</span>`;
-            subtextHtml = `<div class="breakdown-subtext">${item.old_count.toLocaleString()} cũ (đã đủ trong save)</div>`;
+            subtextHtml = `<div class="breakdown-subtext"><span class="subtext-save">${item.save_count.toLocaleString()} từ Save</span> (đã đủ điểm)</div>`;
           }
+        } else {
+          subtextHtml = `<div class="breakdown-subtext">${item.save_count.toLocaleString()} vị trí quét từ save</div>`;
         }
 
         let samplesHtml = '';
@@ -1427,14 +1434,14 @@
         if (diff.mode === 'override') {
           summaryEl.innerHTML = `
             Đang áp dụng chế độ <strong>Ghi Đè Độc Nhất (Override)</strong>:
-            Đã giữ lại toàn bộ các điểm khám phá nhỏ của bản cũ, nhưng <strong>loại bỏ ${diff.overridden_count} mục độc nhất (Trùm/Grace)</strong> mà bản cũ đánh dấu nhầm (chưa hoàn thành trong save).
-            Đồng thời bổ sung <strong>+${diff.added_count} vị trí mới</strong> từ Save game.
+            Lấy <strong>${diff.save_count.toLocaleString()} vị trí quét từ Save</strong> làm chuẩn thực tế + bổ sung <strong>+${diff.extra_from_old_count.toLocaleString()} vị trí thủ công khác</strong> từ file cũ.
+            ${diff.overridden_count > 0 ? `<br><span style="color: #f87171;">⚠️ Đã ghi đè loại bỏ ${diff.overridden_count} mục độc nhất (Trùm/Grace) mà file cũ đánh dấu nhầm.</span>` : ''}
           `;
         } else {
           summaryEl.innerHTML = `
-            Đang áp dụng chế độ <strong>Gộp Bổ Sung (Additive)</strong>:
-            Giữ nguyên toàn bộ <strong>${diff.old_count} vị trí cũ</strong> và bổ sung thêm <strong>+${diff.added_count} vị trí mới</strong> từ Save game.
-            ${diff.overridden_count > 0 ? `<br><span style="color: #f87171;">⚠️ Lưu ý: Bản cũ có ${diff.overridden_count} mục độc nhất chưa hoàn thành trong save nhưng vẫn được giữ lại do đang ở chế độ Gộp Bổ Sung.</span>` : ''}
+            Đang áp dụng chế độ <strong>Gộp Bổ Sung (Additive Union)</strong>:
+            Lấy <strong>${diff.save_count.toLocaleString()} vị trí quét từ Save</strong> làm nền tảng chính + bổ sung thêm <strong>+${diff.extra_from_old_count.toLocaleString()} vị trí khác</strong> từ file cũ.
+            Tổng số điểm sau khi kết hợp là <strong>${diff.final_count.toLocaleString()} vị trí</strong>.
           `;
         }
 
@@ -1466,9 +1473,10 @@
         const addedList = document.getElementById('diffAddedList');
         const addedContainer = document.getElementById('diffAddedSamplesContainer');
         addedContainer.innerHTML = '';
-        if (diff.added_count > 0 && diff.added_samples && diff.added_samples.length > 0) {
+        if (diff.extra_from_old_count > 0 && diff.extra_samples && diff.extra_samples.length > 0) {
           addedList.style.display = 'flex';
-          diff.added_samples.forEach(s => {
+          document.getElementById('diffAddedTitle').innerHTML = `<span>✨</span> Các vị trí khác từ file cũ được kết hợp bổ sung (+${diff.extra_from_old_count.toLocaleString()} điểm):`;
+          diff.extra_samples.forEach(s => {
             const tag = document.createElement('span');
             tag.className = 'sample-tag';
             tag.style.background = 'rgba(0, 201, 167, 0.15)';
@@ -1477,10 +1485,10 @@
             tag.textContent = s;
             addedContainer.appendChild(tag);
           });
-          if (diff.added_count > diff.added_samples.length) {
+          if (diff.extra_from_old_count > diff.extra_samples.length) {
             const moreTag = document.createElement('span');
             moreTag.className = 'sample-tag';
-            moreTag.textContent = `... và ${diff.added_count - diff.added_samples.length} điểm khác`;
+            moreTag.textContent = `... và ${diff.extra_from_old_count - diff.extra_samples.length} điểm khác`;
             addedContainer.appendChild(moreTag);
           }
         } else {

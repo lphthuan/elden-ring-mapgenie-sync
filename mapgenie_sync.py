@@ -80,11 +80,29 @@ def mg_to_overworld_tile(lat: float, lng: float) -> tuple[int, int]:
     gz = (lat - OVERWORLD_INTERCEPT_Z) / OVERWORLD_SCALE_Z
     return int(round(gx / 256.0)), int(round(gz / 256.0))
 
+GESTURE_CANONICAL = {
+    1: 'Bow', 3: 'Polite Bow', 5: 'My Thanks', 7: 'Curtsy', 9: 'Reverential Bow',
+    11: 'My Lord', 13: 'Warm Welcome', 15: 'Wave', 17: 'Casual Greeting',
+    19: 'Strength!', 21: 'As You Wish', 41: 'Point Forwards', 43: 'Point Upwards',
+    45: 'Point Downwards', 47: 'Beckon', 49: 'Wait!', 51: 'Calm Down!',
+    61: 'Nod In Thought', 81: 'Extreme Repentance', 83: 'Grovel For Mercy',
+    101: 'Rallying Cry', 103: 'Heartening Cry', 105: 'By My Sword', 107: "Hoslow's Oath",
+    109: 'Fire Spur Me', 121: 'Bravo!', 141: 'Jump for Joy', 143: 'Triumphant Delight',
+    145: 'Fancy Spin', 147: 'Finger Snap', 161: 'Dejection', 181: "Patches' Crouch",
+    183: 'Crossed Legs', 185: 'Rest', 187: 'Sitting Sideways', 189: 'Dozing Cross-Legged',
+    191: 'Spread Out', 195: 'Balled Up', 197: 'What Do You Want?', 201: 'Prayer',
+    203: 'Desperate Prayer', 205: 'Rapture', 207: 'Erudition', 209: 'Outer Order',
+    211: 'Inner Order', 213: 'Golden Order Totality', 217: 'The Ring', 219: 'The Ring',
+    223: 'May the Best Win', 225: 'The Two Fingers', 227: 'Ring of Miquella',
+    229: 'Let Us Go Together', 231: 'O Mother', 233: 'Ring of Miquella'
+}
+
 def get_category_group(cid: int) -> str:
     """Classifies any MapGenie category ID into its proper semantic group."""
     if cid in {5658}: return 'graces'
     if cid in {5699, 5710, 5711, 5698}: return 'bosses'
     if cid in {5697, 5700}: return 'invasions'
+    if cid in {5707}: return 'gestures'
     if cid in {5701, 5717}: return 'scarabs'
     if cid in {5678}: return 'sacred_tears'
     if cid in {5688, 5690}: return 'weapons'
@@ -94,13 +112,14 @@ def get_category_group(cid: int) -> str:
     if cid in {5714, 5687}: return 'ashes'
     if cid in {5672, 5673, 5674, 5675, 5676, 5721, 5725, 5728, 6031, 6032, 6033, 6034, 6037, 6038, 6039, 11316, 11317}: return 'key_items'
     if cid in {5722, 5723, 5685, 6026, 5702, 6035, 6027, 6028, 6029, 5703, 5709}: return 'materials'
-    if cid in {5681, 5712, 5724, 5682, 5680, 5677, 5679, 5683, 5684, 5707, 5727, 5686}: return 'consumables'
+    if cid in {5681, 5712, 5724, 5682, 5680, 5677, 5679, 5683, 5684, 5727, 5686}: return 'consumables'
     return 'exploration'
 
 CATEGORIES_DISPLAY = [
     ('graces', '🌟 Điểm Ân Điển'),
     ('bosses', '⚔️ Trùm & Kẻ Địch'),
     ('invasions', '🗡️ NPC Xâm Lăng & Tinh Anh'),
+    ('gestures', '👋 Cử Chỉ (Gestures)'),
     ('weapons', '🗡️ Vũ Khí & Khiên'),
     ('armor', '🛡️ Áo Giáp & Nón'),
     ('talismans', '💍 Bùa Hộ Mệnh'),
@@ -293,9 +312,13 @@ class MapGenieSyncEngine:
             common_pool.extend(slot_data.get('storage_common', []))
             key_pool.extend(slot_data.get('storage_key', []))
 
+        # Include equipped armaments, armor, and talismans into player pool
+        for eq_id in slot_data.get('equipped_items', []):
+            common_pool.append({'id': eq_id, 'qty': 1})
+
         player_items = {} # norm_title -> raw_name
 
-        # Pool all held and storage items across all item types
+        # Pool all held, storage, and equipped items across all item types
         all_pool = common_pool + key_pool
         for item in all_pool:
             raw_id = item['id']
@@ -308,6 +331,12 @@ class MapGenieSyncEngine:
                     name = self.names['weapons'].get(w_base)
                 if name:
                     player_items[norm_title(name)] = name
+
+        # Include weapon-infused Ashes of War (gem_gaitem_handle resolved to SwordArtsParam)
+        for sa_id in slot_data.get('weapon_gems', []):
+            sa_name = self.names['sword_arts'].get(sa_id)
+            if sa_name:
+                player_items[norm_title(sa_name)] = sa_name
 
         # Match player items with MapGenie locations
         strict_unique = options.get('strict_unique', True)
@@ -348,6 +377,22 @@ class MapGenieSyncEngine:
                 matched_location_ids.add(l['id'])
                 if len(locs) == 1:
                     detected_unique_ids.add(l['id'])
+
+        # 3b. GESTURE RESOLUTION (Cat 5707)
+        detected_gesture_ids = set()
+        all_locs = self.maps_data.get(map_id, {}).get('locations', [])
+        owned_gestures_set = set()
+        for gid in slot_data.get('owned_gestures', []):
+            gname = GESTURE_CANONICAL.get(gid)
+            if gname:
+                owned_gestures_set.add(norm_title(gname))
+
+        gesture_locs = [l for l in all_locs if l.get('category_id') == 5707]
+        for l in gesture_locs:
+            t_norm = norm_title(l['title'])
+            if t_norm in owned_gestures_set or clean_alnum(t_norm) in {clean_alnum(g) for g in owned_gestures_set}:
+                matched_location_ids.add(l['id'])
+                detected_gesture_ids.add(l['id'])
 
         # 4. FEATURE 2 (CÁCH 2): SPATIAL COORDINATE MAPPING (Bản đồ hóa Event Flag theo Tọa độ Không Gian)
         if options.get('spatial_mapping', True):
@@ -491,6 +536,32 @@ class MapGenieSyncEngine:
                 matched_location_ids.add(164659)
                 detected_boss_ids.add(164659)
 
+            # K. Discovered Merchants (Cat 5694): Visited if within 300m of an activated Grace
+            if active_grace_locs:
+                for m in [l for l in all_locs if l.get('category_id') == 5694 and l['id'] not in matched_location_ids]:
+                    m_lat, m_lng = float(m['latitude']), float(m['longitude'])
+                    for g in active_grace_locs:
+                        dist = math.sqrt((float(g['latitude']) - m_lat)**2 + (float(g['longitude']) - m_lng)**2)
+                        if dist < 0.003: # ~200m
+                            matched_location_ids.add(m['id'])
+                            detected_spatial_ids.add(m['id'])
+                            break
+
+            # L. Items Sold by Merchants (Cookbooks, notes, equipment, pots) in player_items
+            merchant_locs = [l for l in all_locs if l.get('category_id') == 5694]
+            merchant_sold_cats = {5676, 5686, 6032, 6038, 5688, 5689, 5690, 5673}
+            for l in [l for l in all_locs if l.get('category_id') in merchant_sold_cats and l['id'] not in matched_location_ids]:
+                candidates = extract_title_candidates(l['title'])
+                has_it = any(c in player_items for c in candidates)
+                if has_it:
+                    l_lat, l_lng = float(l['latitude']), float(l['longitude'])
+                    for m in merchant_locs:
+                        dist = math.sqrt((float(m['latitude']) - l_lat)**2 + (float(m['longitude']) - l_lng)**2)
+                        if dist < 0.002: # ~100m
+                            matched_location_ids.add(l['id'])
+                            detected_spatial_ids.add(l['id'])
+                            break
+
         # 5. FEATURE 3: SECTOR-LEVEL ITEMLOT PICKUP RESOLUTION (Bản đồ hóa cờ ItemLot theo từng Sector Tile)
         if options.get('sync_itemlots', True):
             active_sectors = slot_data.get('active_sectors', {})
@@ -541,10 +612,10 @@ class MapGenieSyncEngine:
                         matched_location_ids.add(lid)
                         detected_itemlot_ids.add(lid)
 
-        # 6. SMART MERGE WITH EXISTING FMG EXPORT & DIFF LOG
+        # 6. SMART MERGE WITH EXISTING FMG EXPORT & DIFF LOG (INVERTED PERSPECTIVE: SAVE BASE + EXTRA FROM OLD)
         diff_log = None
         existing_locs = set()
-        added_locs = set()
+        extra_from_old = set()
 
         if existing_fmg_data:
             existing_locs = set(existing_fmg_data.get('data', {}).get('locationIds', []))
@@ -566,10 +637,6 @@ class MapGenieSyncEngine:
                             'reason': 'Chưa kích hoạt trong file save' if cat_label == 'Grace' else 'Chưa bị tiêu diệt trong file save'
                         })
 
-            # Detect items newly added from save:
-            added_locs = matched_location_ids - existing_locs
-            newly_added_samples = [all_locs_dict[lid]['title'] for lid in list(added_locs)[:12] if lid in all_locs_dict]
-
             if merge_mode == 'override':
                 # Overwrite verified strict categories (Graces & Bosses) with current save reality
                 kept_existing = set()
@@ -580,40 +647,45 @@ class MapGenieSyncEngine:
                             kept_existing.add(lid)
                     else:
                         kept_existing.add(lid)
-
                 final_location_ids = kept_existing | matched_location_ids
             else:
                 # Additive: preserve all old manual markings + add all newly detected save locations
                 final_location_ids = existing_locs | matched_location_ids
 
+            # Distinct points contributed by old file (not present in new save scan):
+            extra_from_old = final_location_ids - matched_location_ids
+            extra_samples = [all_locs_dict[lid]['title'] for lid in list(extra_from_old)[:12] if lid in all_locs_dict]
+
             diff_log = {
                 'mode': merge_mode,
-                'old_count': len(existing_locs),
-                'new_count': len(final_location_ids),
+                'save_count': len(matched_location_ids),
+                'old_file_total': len(existing_locs),
+                'extra_from_old_count': len(extra_from_old),
+                'final_count': len(final_location_ids),
                 'overridden_count': len(false_positives),
                 'overridden_items': false_positives,
-                'added_count': len(added_locs),
-                'added_samples': newly_added_samples
+                'extra_samples': extra_samples
             }
         else:
             final_location_ids = set(matched_location_ids)
-            added_locs = set()
+            extra_from_old = set()
 
-        # 7. UNIFIED CATEGORY BREAKDOWN & METRICS
+        # 7. UNIFIED CATEGORY BREAKDOWN & METRICS (INVERTED PERSPECTIVE)
         locs_by_id = {l['id']: l for l in self.maps_data.get(map_id, {}).get('locations', [])}
         breakdown = {}
 
         for cat_key, cat_label in CATEGORIES_DISPLAY:
             cat_final = [lid for lid in final_location_ids if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
-            cat_old = [lid for lid in existing_locs if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
-            cat_added = [lid for lid in added_locs if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
+            cat_save = [lid for lid in matched_location_ids if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
+            cat_extra = [lid for lid in extra_from_old if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
 
             final_c = len(cat_final)
-            old_c = len(cat_old)
-            added_c = len(cat_added)
+            save_c = len(cat_save)
+            extra_c = len(cat_extra)
 
-            if final_c > 0 or old_c > 0:
-                sample_loc_ids = cat_added if cat_added else cat_final
+            if final_c > 0 or save_c > 0:
+                # If extra points were added from old file, show them as samples so user sees what was added
+                sample_loc_ids = cat_extra if cat_extra else cat_save
                 samples = []
                 seen_titles = set()
                 for lid in sample_loc_ids:
@@ -628,17 +700,18 @@ class MapGenieSyncEngine:
                 breakdown[cat_key] = {
                     'title': cat_label,
                     'count': final_c,
-                    'old_count': old_c,
-                    'added_count': added_c,
+                    'save_count': save_c,
+                    'extra_old_count': extra_c,
                     'samples': samples
                 }
 
         merge_info = {
             'is_merged': bool(existing_fmg_data),
             'mode': options.get('merge_mode', 'additive') if existing_fmg_data else None,
-            'old_count': len(existing_locs),
+            'save_count': len(matched_location_ids),
+            'extra_from_old_count': len(extra_from_old),
             'final_count': len(final_location_ids),
-            'added_count': len(added_locs)
+            'old_file_total': len(existing_locs)
         }
 
         engine_stats = {
@@ -647,7 +720,8 @@ class MapGenieSyncEngine:
             'graces': len(detected_grace_ids),
             'bosses': len(detected_boss_ids),
             'boss_drops': len(detected_boss_drops_ids),
-            'scarabs': len(detected_scarab_ids)
+            'scarabs': len(detected_scarab_ids),
+            'gestures': len(detected_gesture_ids)
         }
 
         # Build final FMG JSON payload

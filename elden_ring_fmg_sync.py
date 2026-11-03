@@ -105,12 +105,15 @@ def main():
     print(f"Total Locations Marked: {res['total_locations_found']}")
     print("-" * 50)
     is_merged = res.get('merge_info', {}).get('is_merged', False)
+    if is_merged:
+        m_info = res['merge_info']
+        print(f"Merge: Quét từ Save {m_info['save_count']} + {m_info['extra_from_old_count']} từ file cũ -> Tổng cộng {m_info['final_count']}")
     for k, v in res['breakdown'].items():
         if isinstance(v, dict):
             title = v.get('title', k)
             if is_merged:
-                added_str = f" (+{v.get('added_count', 0)})" if v.get('added_count', 0) > 0 else " (+0)"
-                print(f"  - {title:35s}: {v['count']:4d} (Cũ: {v.get('old_count', 0):4d}{added_str})")
+                extra_str = f" (+{v.get('extra_old_count', 0)} từ file cũ)" if v.get('extra_old_count', 0) > 0 else " (+0)"
+                print(f"  - {title:35s}: {v['count']:4d} (Save: {v.get('save_count', 0):4d}{extra_str})")
             else:
                 print(f"  - {title:35s}: {v['count']:4d}")
         else:
@@ -122,8 +125,9 @@ def main():
         mode_str = "GỘP BỔ SUNG (ADDITIVE)" if diff['mode'] == 'additive' else "GHI ĐÈ ĐỘC NHẤT (OVERRIDE)"
         print("\n" + "=" * 50)
         print(f"NHẬT KÝ SO SÁNH & SAI KHÁC ({mode_str}):")
-        print(f"  - Số điểm trong file cũ: {diff['old_count']}")
-        print(f"  - Bổ sung từ file Save: +{diff['added_count']} vị trí mới")
+        print(f"  - Quét từ file Save mới: {diff['save_count']} vị trí")
+        print(f"  - Bổ sung từ file FMG cũ: +{diff['extra_from_old_count']} vị trí khác (Tổng file cũ: {diff['old_file_total']})")
+        print(f"  - Tổng số vị trí hoàn thành sau gộp: {diff['final_count']}")
         if diff['overridden_count'] > 0:
             if diff['mode'] == 'override':
                 print(f"  - [GHI ĐÈ] Đã loại bỏ {diff['overridden_count']} mục bản cũ đánh dấu nhầm (chưa xong trong save):")
