@@ -632,6 +632,71 @@
       color: var(--gold-primary);
     }
 
+    .breakdown-num-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge-added {
+      font-size: 11px;
+      font-weight: 700;
+      color: #38ef7d;
+      background: rgba(56, 239, 125, 0.15);
+      border: 1px solid rgba(56, 239, 125, 0.4);
+      padding: 1px 7px;
+      border-radius: 10px;
+      letter-spacing: 0.3px;
+    }
+
+    .badge-neutral {
+      font-size: 11px;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 1px 6px;
+      border-radius: 10px;
+    }
+
+    .breakdown-subtext {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: -2px;
+      line-height: 1.3;
+    }
+
+    .subtext-old {
+      color: var(--text-muted);
+    }
+
+    .subtext-final {
+      color: var(--text-main);
+      font-weight: 600;
+    }
+
+    .subtext-added {
+      color: #38ef7d;
+      font-weight: 700;
+    }
+
+    .engine-stats-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.02);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      margin-top: 8px;
+    }
+
+    .engine-stats-bar strong {
+      color: var(--gold-light);
+    }
+
     .breakdown-samples {
       display: flex;
       flex-wrap: wrap;
@@ -837,7 +902,7 @@
               Tự động liên kết các vật phẩm nhặt 1 lần ngoài thế giới theo dữ liệu vị trí:
               <br>• <strong>Bình Giọt Lệ (Sacred Tears)</strong>: Đánh dấu tại các Nhà Thờ có Điểm Ân Điển đã kích hoạt (&lt; 200m).
               <br>• <strong>Thưởng Diệt Boss</strong>: Đánh dấu Đá Cổ Đại, Hạt Giống Vàng, Bùa Nhớ rơi từ Boss thế giới đã tiêu diệt.
-              <br>• <strong>Vệt Sáng Quanh Grace</strong>: Đánh dấu vật phẩm rải rác (Lily, Smithing Stone) nhặt ngay sát Điểm Ân Điển đã mở (&lt; 60m).
+              <br>• <strong>Vật Phẩm Quanh Grace</strong>: Tự động gom vật phẩm rải rác (Lily, Smithing Stone, Dược liệu) nhặt sát Grace vào đúng nhóm Vật Liệu hoặc Runes.
             </div>
           </div>
         </label>
@@ -1269,62 +1334,84 @@
     function renderResults(data) {
       const section = document.getElementById('resultsSection');
       section.style.display = 'flex';
-      document.getElementById('totalLocationsNum').textContent = data.total_locations_found;
+      document.getElementById('totalLocationsNum').textContent = data.total_locations_found.toLocaleString();
       
+      const isMerged = data.merge_info && data.merge_info.is_merged;
       let summaryText = `Nhân vật: ${data.character_name} (Level ${data.level}) • Bản đồ: ${data.map_name}`;
-      if (data.breakdown.existing_merged && data.breakdown.existing_merged.count > 0) {
-        summaryText += ` • Đã gộp thành công với file FMG cũ (${data.breakdown.existing_merged.count} vị trí cũ)`;
+      if (isMerged) {
+        summaryText += ` • Đã gộp thành công: ${data.merge_info.old_count.toLocaleString()} vị trí cũ + ${data.merge_info.added_count.toLocaleString()} vị trí mới từ Save`;
       }
       document.getElementById('resultCharSummary').textContent = summaryText;
+
+      // Engine Stats Highlights Bar
+      let engineBar = document.getElementById('engineStatsBar');
+      if (!engineBar) {
+        engineBar = document.createElement('div');
+        engineBar.id = 'engineStatsBar';
+        engineBar.className = 'engine-stats-bar';
+        document.getElementById('resultCharSummary').after(engineBar);
+      }
+      if (data.engine_stats) {
+        engineBar.innerHTML = `
+          <span>💎 Cờ ItemLot Tọa Độ: <strong>${(data.engine_stats.itemlots || 0).toLocaleString()}</strong></span>
+          <span style="opacity: 0.3;">•</span>
+          <span>🎯 Vật Phẩm Độc Nhất: <strong>${(data.engine_stats.unique_items || 0).toLocaleString()}</strong></span>
+          <span style="opacity: 0.3;">•</span>
+          <span>⚔️ Trùm Hạ Gục: <strong>${(data.engine_stats.bosses || 0).toLocaleString()}</strong></span>
+          <span style="opacity: 0.3;">•</span>
+          <span>🌟 Điểm Ân Điển: <strong>${(data.engine_stats.graces || 0).toLocaleString()}</strong></span>
+          <span style="opacity: 0.3;">•</span>
+          <span>🪲 Bọ Hung Scarab: <strong>${(data.engine_stats.scarabs || 0).toLocaleString()}</strong></span>
+        `;
+        engineBar.style.display = 'flex';
+      } else {
+        engineBar.style.display = 'none';
+      }
 
       const grid = document.getElementById('breakdownGrid');
       grid.innerHTML = '';
 
-      const labels = {
-        existing_merged: '📁 File FMG Cũ (Đã Gộp)',
-        graces: '🌟 Điểm Ân Điển',
-        bosses: '⚔️ Trùm & Kẻ Địch',
-        sector_itemlots: '💎 Cờ ItemLot Tọa Độ Nhặt Đồ',
-        scarabs: '🪲 Bọ Hung Scarab',
-        unique_items: '🎯 Vật Phẩm Độc Nhất (100%)',
-        spatial_sacred_tears: '🍷 Bình Giọt Lệ (Sacred Tear)',
-        spatial_boss_drops: '🏆 Thưởng Diệt Boss',
-        spatial_grace_vicinity: '✨ Vệt Sáng Quanh Grace',
-        spatial_invasions: '🗡️ NPC Xâm Lăng & Tinh Anh',
-        weapons: '🗡️ Vũ Khí & Khiên',
-        armor: '🛡️ Áo Giáp & Nón',
-        talismans: '💍 Bùa Hộ Mệnh',
-        spells: '✨ Phép & Lời Nguyện',
-        key_items: '📜 Sách & Bản Đồ',
-        ashes: '🌪️ Tro Tàn Chiến Tranh',
-        materials: '🌿 Vật Liệu Nâng Cấp & Chế Tạo',
-        consumables: '🧪 Vật Phẩm Dùng 1 Lần & Runes'
-      };
+      for (const [key, item] of Object.entries(data.breakdown || {})) {
+        if (!item) continue;
+        if (item.count <= 0 && (!isMerged || item.old_count <= 0)) continue;
 
-      for (const [key, label] of Object.entries(labels)) {
-        const item = data.breakdown[key];
-        if (item && item.count > 0) {
-          const card = document.createElement('div');
-          card.className = 'breakdown-card';
+        const card = document.createElement('div');
+        card.className = 'breakdown-card';
 
-          let samplesHtml = '';
-          if (item.samples && item.samples.length > 0) {
-            samplesHtml = `
-              <div class="breakdown-samples">
-                ${item.samples.slice(0, 3).map(s => `<span class="sample-tag" title="${s}">${s}</span>`).join('')}
-              </div>
-            `;
+        let badgeHtml = '';
+        let subtextHtml = '';
+
+        if (isMerged) {
+          if (item.added_count > 0) {
+            badgeHtml = `<span class="badge-added">+${item.added_count.toLocaleString()}</span>`;
+            subtextHtml = `<div class="breakdown-subtext"><span class="subtext-old">${item.old_count.toLocaleString()} cũ</span> ➔ <span class="subtext-final">${item.count.toLocaleString()} sau gộp</span> <strong class="subtext-added">(+${item.added_count.toLocaleString()})</strong></div>`;
+          } else {
+            badgeHtml = `<span class="badge-neutral">+0</span>`;
+            subtextHtml = `<div class="breakdown-subtext">${item.old_count.toLocaleString()} cũ (đã đủ trong save)</div>`;
           }
-
-          card.innerHTML = `
-            <div class="breakdown-top">
-              <span class="breakdown-card-title">${label}</span>
-              <span class="breakdown-card-num">${item.count}</span>
-            </div>
-            ${samplesHtml}
-          `;
-          grid.appendChild(card);
         }
+
+        let samplesHtml = '';
+        if (item.samples && item.samples.length > 0) {
+          samplesHtml = `
+            <div class="breakdown-samples">
+              ${item.samples.slice(0, 4).map(s => `<span class="sample-tag" title="${s}">${s}</span>`).join('')}
+            </div>
+          `;
+        }
+
+        card.innerHTML = `
+          <div class="breakdown-top">
+            <span class="breakdown-card-title">${item.title}</span>
+            <div class="breakdown-num-group">
+              ${badgeHtml}
+              <span class="breakdown-card-num">${item.count.toLocaleString()}</span>
+            </div>
+          </div>
+          ${subtextHtml}
+          ${samplesHtml}
+        `;
+        grid.appendChild(card);
       }
 
       // Render Diff Log if merge occurred

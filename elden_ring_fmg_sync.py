@@ -104,9 +104,15 @@ def main():
     print(f"Map: {res['map_name']} (ID {res['map_id']})")
     print(f"Total Locations Marked: {res['total_locations_found']}")
     print("-" * 50)
+    is_merged = res.get('merge_info', {}).get('is_merged', False)
     for k, v in res['breakdown'].items():
         if isinstance(v, dict):
-            print(f"  - {k.capitalize()}: {v['count']}")
+            title = v.get('title', k)
+            if is_merged:
+                added_str = f" (+{v.get('added_count', 0)})" if v.get('added_count', 0) > 0 else " (+0)"
+                print(f"  - {title:35s}: {v['count']:4d} (Cũ: {v.get('old_count', 0):4d}{added_str})")
+            else:
+                print(f"  - {title:35s}: {v['count']:4d}")
         else:
             print(f"  - {k}: {v}")
     print("=" * 50)

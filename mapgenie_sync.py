@@ -80,6 +80,40 @@ def mg_to_overworld_tile(lat: float, lng: float) -> tuple[int, int]:
     gz = (lat - OVERWORLD_INTERCEPT_Z) / OVERWORLD_SCALE_Z
     return int(round(gx / 256.0)), int(round(gz / 256.0))
 
+def get_category_group(cid: int) -> str:
+    """Classifies any MapGenie category ID into its proper semantic group."""
+    if cid in {5658}: return 'graces'
+    if cid in {5699, 5710, 5711, 5698}: return 'bosses'
+    if cid in {5697, 5700}: return 'invasions'
+    if cid in {5701, 5717}: return 'scarabs'
+    if cid in {5678}: return 'sacred_tears'
+    if cid in {5688, 5690}: return 'weapons'
+    if cid in {5689}: return 'armor'
+    if cid in {5691, 5726}: return 'talismans'
+    if cid in {5692, 5693}: return 'spells'
+    if cid in {5714, 5687}: return 'ashes'
+    if cid in {5672, 5673, 5674, 5675, 5676, 5721, 5725, 5728, 6031, 6032, 6033, 6034, 6037, 6038, 6039, 11316, 11317}: return 'key_items'
+    if cid in {5722, 5723, 5685, 6026, 5702, 6035, 6027, 6028, 6029, 5703, 5709}: return 'materials'
+    if cid in {5681, 5712, 5724, 5682, 5680, 5677, 5679, 5683, 5684, 5707, 5727, 5686}: return 'consumables'
+    return 'exploration'
+
+CATEGORIES_DISPLAY = [
+    ('graces', '🌟 Điểm Ân Điển'),
+    ('bosses', '⚔️ Trùm & Kẻ Địch'),
+    ('invasions', '🗡️ NPC Xâm Lăng & Tinh Anh'),
+    ('weapons', '🗡️ Vũ Khí & Khiên'),
+    ('armor', '🛡️ Áo Giáp & Nón'),
+    ('talismans', '💍 Bùa Hộ Mệnh'),
+    ('spells', '✨ Phép & Lời Nguyện'),
+    ('key_items', '📜 Sách & Vật Phẩm Quan Trọng'),
+    ('ashes', '🌪️ Tro Tàn Chiến Tranh'),
+    ('materials', '🌿 Vật Liệu Nâng Cấp & Chế Tạo'),
+    ('consumables', '🧪 Vật Phẩm Dùng 1 Lần & Runes'),
+    ('scarabs', '🪲 Bọ Hung Scarab'),
+    ('sacred_tears', '🍷 Bình Giọt Lệ (Sacred Tear)'),
+    ('exploration', '🏛️ Địa Danh & Khám Phá')
+]
+
 class MapGenieSyncEngine:
     def __init__(self, data_dir: str | None = None):
         if not data_dir:
@@ -201,26 +235,13 @@ class MapGenieSyncEngine:
         active_grace_titles = set()
         active_boss_titles = set()
 
-        breakdown = {
-            'graces': {'count': 0, 'samples': []},
-            'bosses': {'count': 0, 'samples': []},
-            'weapons': {'count': 0, 'samples': []},
-            'armor': {'count': 0, 'samples': []},
-            'talismans': {'count': 0, 'samples': []},
-            'spells': {'count': 0, 'samples': []},
-            'key_items': {'count': 0, 'samples': []},
-            'ashes': {'count': 0, 'samples': []},
-            'materials': {'count': 0, 'samples': []},
-            'consumables': {'count': 0, 'samples': []},
-            'scarabs': {'count': 0, 'samples': []},
-            'sector_itemlots': {'count': 0, 'samples': []},
-            'unique_items': {'count': 0, 'samples': []},
-            'spatial_sacred_tears': {'count': 0, 'samples': []},
-            'spatial_boss_drops': {'count': 0, 'samples': []},
-            'spatial_grace_vicinity': {'count': 0, 'samples': []},
-            'spatial_invasions': {'count': 0, 'samples': []},
-            'existing_merged': 0
-        }
+        detected_grace_ids = set()
+        detected_boss_ids = set()
+        detected_unique_ids = set()
+        detected_spatial_ids = set()
+        detected_boss_drops_ids = set()
+        detected_scarab_ids = set()
+        detected_itemlot_ids = set()
 
         is_flag_active = slot_data['is_flag_active']
 
@@ -238,10 +259,8 @@ class MapGenieSyncEngine:
                     if locs:
                         for l in locs:
                             matched_location_ids.add(l['id'])
+                            detected_grace_ids.add(l['id'])
                             active_grace_titles.add(n_norm)
-                        breakdown['graces']['count'] += 1
-                        if len(breakdown['graces']['samples']) < 8:
-                            breakdown['graces']['samples'].append(name)
 
         # 2. MATCH BOSSES (100% Defeat Flags)
         if options.get('sync_bosses', True):
@@ -264,10 +283,8 @@ class MapGenieSyncEngine:
                     if locs:
                         for l in locs:
                             matched_location_ids.add(l['id'])
+                            detected_boss_ids.add(l['id'])
                             active_boss_titles.add(n_norm)
-                        breakdown['bosses']['count'] += 1
-                        if len(breakdown['bosses']['samples']) < 8:
-                            breakdown['bosses']['samples'].append(name)
 
         # 3. INVENTORY RESOLUTION & FEATURE 1: STRICT UNIQUE ITEM MATCHING
         common_pool = list(slot_data.get('common_items', []))
@@ -318,38 +335,19 @@ class MapGenieSyncEngine:
 
             for l in locs:
                 cid = l['category_id']
-                cat_key = None
-                opt_key = None
-
-                if cid in WEAPON_CATS:
-                    cat_key, opt_key = 'weapons', 'sync_weapons'
-                elif cid in ARMOR_CATS:
-                    cat_key, opt_key = 'armor', 'sync_armor'
-                elif cid in TALISMAN_CATS:
-                    cat_key, opt_key = 'talismans', 'sync_talismans'
-                elif cid in SPELL_CATS:
-                    cat_key, opt_key = 'spells', 'sync_spells'
-                elif cid in KEY_ITEM_CATS:
-                    cat_key, opt_key = 'key_items', 'sync_key_items'
-                elif cid in ASH_CATS:
-                    cat_key, opt_key = 'ashes', 'sync_ashes'
-                elif cid in MATERIAL_CATS:
-                    cat_key, opt_key = 'materials', 'sync_materials'
-                elif cid in CONSUMABLE_CATS:
-                    cat_key, opt_key = 'consumables', 'sync_consumables'
-
-                if not cat_key or not options.get(opt_key, True):
-                    continue
+                if cid in WEAPON_CATS and not options.get('sync_weapons', True): continue
+                if cid in ARMOR_CATS and not options.get('sync_armor', True): continue
+                if cid in TALISMAN_CATS and not options.get('sync_talismans', True): continue
+                if cid in SPELL_CATS and not options.get('sync_spells', True): continue
+                if cid in KEY_ITEM_CATS and not options.get('sync_key_items', True): continue
+                if cid in ASH_CATS and not options.get('sync_ashes', True): continue
+                if cid in MATERIAL_CATS and not options.get('sync_materials', True): continue
+                if cid in CONSUMABLE_CATS and not options.get('sync_consumables', True): continue
+                if cid in SCARAB_CATS and not options.get('sync_scarabs', True): continue
 
                 matched_location_ids.add(l['id'])
-                breakdown[cat_key]['count'] += 1
-                if len(breakdown[cat_key]['samples']) < 8:
-                    breakdown[cat_key]['samples'].append(raw_name)
-
                 if len(locs) == 1:
-                    breakdown['unique_items']['count'] += 1
-                    if len(breakdown['unique_items']['samples']) < 8:
-                        breakdown['unique_items']['samples'].append(raw_name)
+                    detected_unique_ids.add(l['id'])
 
         # 4. FEATURE 2 (CÁCH 2): SPATIAL COORDINATE MAPPING (Bản đồ hóa Event Flag theo Tọa độ Không Gian)
         if options.get('spatial_mapping', True):
@@ -365,9 +363,7 @@ class MapGenieSyncEngine:
                     dist = math.sqrt((float(closest['latitude']) - t_lat)**2 + (float(closest['longitude']) - t_lng)**2)
                     if dist < 0.003 and norm_title(closest['title']) in active_grace_titles:
                         matched_location_ids.add(t['id'])
-                        breakdown['spatial_sacred_tears']['count'] += 1
-                        if len(breakdown['spatial_sacred_tears']['samples']) < 6:
-                            breakdown['spatial_sacred_tears']['samples'].append(f"{t['title']} ({closest['title']})")
+                        detected_spatial_ids.add(t['id'])
 
             # B. Boss Drop Materials & Rewards (Ancient Dragon Stones, Seeds, Memory Stones)
             boss_reward_cats = {5685, 6026, 5683, 5725, 5722, 5723}
@@ -382,12 +378,12 @@ class MapGenieSyncEngine:
                 for b_norm in active_boss_titles:
                     if b_norm in desc or any(w in desc for w in b_norm.split() if len(w) > 5):
                         matched_location_ids.add(l['id'])
-                        breakdown['spatial_boss_drops']['count'] += 1
-                        if len(breakdown['spatial_boss_drops']['samples']) < 6:
-                            breakdown['spatial_boss_drops']['samples'].append(l['title'])
+                        detected_spatial_ids.add(l['id'])
+                        detected_boss_drops_ids.add(l['id'])
                         break
 
             # C. Grace Vicinity World Pickups: Materials & Consumables (< 0.0012 deg, ~60m)
+            # Pickups around unlocked Graces are mapped to their real categories (materials / consumables)
             if graces_list:
                 vicinity_cats = set()
                 if options.get('sync_materials', True):
@@ -404,9 +400,7 @@ class MapGenieSyncEngine:
                         dist = math.sqrt((float(closest['latitude']) - l_lat)**2 + (float(closest['longitude']) - l_lng)**2)
                         if dist < 0.0012 and norm_title(closest['title']) in active_grace_titles:
                             matched_location_ids.add(l['id'])
-                            breakdown['spatial_grace_vicinity']['count'] += 1
-                            if len(breakdown['spatial_grace_vicinity']['samples']) < 6:
-                                breakdown['spatial_grace_vicinity']['samples'].append(l['title'])
+                            detected_spatial_ids.add(l['id'])
 
             # D. Spatial Invasions & Unique Enemy Drops: (< 0.0015 deg, ~70m)
             if options.get('sync_bosses', True):
@@ -419,10 +413,8 @@ class MapGenieSyncEngine:
                         dist = math.sqrt((float(itm['latitude']) - i_lat)**2 + (float(itm['longitude']) - i_lng)**2)
                         if dist < 0.0015:
                             matched_location_ids.add(inv['id'])
-                            breakdown['spatial_invasions']['count'] += 1
-                            breakdown['bosses']['count'] += 1
-                            if len(breakdown['spatial_invasions']['samples']) < 6:
-                                breakdown['spatial_invasions']['samples'].append(f"{inv['title']} (from {itm['title']})")
+                            detected_spatial_ids.add(inv['id'])
+                            detected_boss_ids.add(inv['id'])
                             break
 
             # E. Dungeons with Unlocked Entrance Grace (< 0.002 deg, ~100m)
@@ -433,7 +425,7 @@ class MapGenieSyncEngine:
                     dist = math.sqrt((float(g['latitude']) - d_lat)**2 + (float(g['longitude']) - d_lng)**2)
                     if dist < 0.002:
                         matched_location_ids.add(d['id'])
-                        breakdown['graces']['count'] += 1
+                        detected_spatial_ids.add(d['id'])
                         break
 
             # F. Evergaols with Defeated Boss (< 0.0012 deg, ~60m)
@@ -445,7 +437,7 @@ class MapGenieSyncEngine:
                         dist = math.sqrt((float(b['latitude']) - e_lat)**2 + (float(b['longitude']) - e_lng)**2)
                         if dist < 0.0012:
                             matched_location_ids.add(eg['id'])
-                            breakdown['bosses']['count'] += 1
+                            detected_spatial_ids.add(eg['id'])
                             break
 
             # G. Imp Seal Statues Opened (proximity to cleared items/graces < 0.0008 deg, ~40m)
@@ -457,7 +449,7 @@ class MapGenieSyncEngine:
                     dist = math.sqrt((float(ml['latitude']) - i_lat)**2 + (float(ml['longitude']) - i_lng)**2)
                     if dist < 0.0008:
                         matched_location_ids.add(imp['id'])
-                        breakdown['key_items']['count'] += 1
+                        detected_spatial_ids.add(imp['id'])
                         break
 
             # H. Multi-occurrence Keys, Pots, Bottles & Equipment in Grace Vicinity (< 0.0015 deg, ~75m)
@@ -470,34 +462,34 @@ class MapGenieSyncEngine:
                         dist = math.sqrt((float(g['latitude']) - l_lat)**2 + (float(g['longitude']) - l_lng)**2)
                         if dist < 0.0015:
                             matched_location_ids.add(l['id'])
-                            breakdown['unique_items']['count'] += 1
+                            detected_spatial_ids.add(l['id'])
                             break
 
             # I. Margit's Talisman Pouch (166509) if Margit is defeated
             if is_flag_active(10000850) and 166509 in locs_by_id:
                 matched_location_ids.add(166509)
-                breakdown['talismans']['count'] += 1
+                detected_spatial_ids.add(166509)
 
             # J. Additional 1-time Bosses verified by defeat flags or unique drops:
             # 164457: Demi-Human Chief x2 (Coastal Cave)
             if (is_flag_active(31150800) or 'tailoring tools' in player_items) and 164457 in locs_by_id:
                 matched_location_ids.add(164457)
-                breakdown['bosses']['count'] += 1
+                detected_boss_ids.add(164457)
 
             # 165949: Erdtree Burial Watchdog (Impaler's Catacombs)
             if (is_flag_active(30020800) or 'demi-human ashes' in player_items) and 165949 in locs_by_id:
                 matched_location_ids.add(165949)
-                breakdown['bosses']['count'] += 1
+                detected_boss_ids.add(165949)
 
             # 166738: Mad Pumpkin Heads (Hammer & Flail) (Caelem Ruins)
             if (is_flag_active(1048400800) or 'visage shield' in player_items) and 166738 in locs_by_id:
                 matched_location_ids.add(166738)
-                breakdown['bosses']['count'] += 1
+                detected_boss_ids.add(166738)
 
             # 164659: Night's Cavalry (Weeping Peninsula)
             if (is_flag_active(1039430310) or is_flag_active(1039430800) or 'nightrider flail' in player_items) and 164659 in locs_by_id:
                 matched_location_ids.add(164659)
-                breakdown['bosses']['count'] += 1
+                detected_boss_ids.add(164659)
 
         # 5. FEATURE 3: SECTOR-LEVEL ITEMLOT PICKUP RESOLUTION (Bản đồ hóa cờ ItemLot theo từng Sector Tile)
         if options.get('sync_itemlots', True):
@@ -525,17 +517,9 @@ class MapGenieSyncEngine:
                     pickup_subs = [s for s in subs if (100 <= s <= 399) or (7000 <= s <= 7999)]
                     if pickup_subs and has_item:
                         matched_location_ids.add(lid)
-                        breakdown['sector_itemlots']['count'] += 1
-                        if len(breakdown['sector_itemlots']['samples']) < 8:
-                            breakdown['sector_itemlots']['samples'].append(f"{l['title']} (Tile {tx},{ty})")
-                        if cid in MATERIAL_CATS: breakdown['materials']['count'] += 1
-                        elif cid in CONSUMABLE_CATS: breakdown['consumables']['count'] += 1
-                        elif cid in WEAPON_CATS: breakdown['weapons']['count'] += 1
-                        elif cid in ARMOR_CATS: breakdown['armor']['count'] += 1
-                        elif cid in TALISMAN_CATS: breakdown['talismans']['count'] += 1
-                        elif cid in KEY_ITEM_CATS: breakdown['key_items']['count'] += 1
-                        elif cid in ASH_CATS: breakdown['ashes']['count'] += 1
-                        elif cid in SCARAB_CATS: breakdown['scarabs']['count'] += 1
+                        detected_itemlot_ids.add(lid)
+                        if cid in SCARAB_CATS:
+                            detected_scarab_ids.add(lid)
 
                 # Underground sector matching (Area 12, Siofra, Ainsel, Deeproot)
                 elif map_id == 413 and lat < 0.50:
@@ -545,9 +529,7 @@ class MapGenieSyncEngine:
                             subs_12.extend(s_list)
                     if subs_12 and has_item:
                         matched_location_ids.add(lid)
-                        breakdown['sector_itemlots']['count'] += 1
-                        if len(breakdown['sector_itemlots']['samples']) < 8:
-                            breakdown['sector_itemlots']['samples'].append(f"{l['title']} (Underground)")
+                        detected_itemlot_ids.add(lid)
 
                 # DLC Realm of Shadow sector matching (Area 20 / 61)
                 elif map_id == 638:
@@ -557,12 +539,13 @@ class MapGenieSyncEngine:
                             subs_dlc.extend(s_list)
                     if subs_dlc and has_item:
                         matched_location_ids.add(lid)
-                        breakdown['sector_itemlots']['count'] += 1
-                        if len(breakdown['sector_itemlots']['samples']) < 8:
-                            breakdown['sector_itemlots']['samples'].append(f"{l['title']} (DLC)")
+                        detected_itemlot_ids.add(lid)
 
         # 6. SMART MERGE WITH EXISTING FMG EXPORT & DIFF LOG
         diff_log = None
+        existing_locs = set()
+        added_locs = set()
+
         if existing_fmg_data:
             existing_locs = set(existing_fmg_data.get('data', {}).get('locationIds', []))
             merge_mode = options.get('merge_mode', 'additive') # 'additive' or 'override'
@@ -570,7 +553,6 @@ class MapGenieSyncEngine:
             verified_strict_cats = GRACE_CATS | BOSS_CATS
 
             # Detect false positives in old manual file:
-            # Graces or Bosses marked in old manual file, but NOT active/defeated in this save!
             false_positives = []
             for lid in sorted(list(existing_locs)):
                 l = all_locs_dict.get(lid)
@@ -579,14 +561,14 @@ class MapGenieSyncEngine:
                         cat_label = 'Grace' if l.get('category_id') in GRACE_CATS else 'Boss'
                         false_positives.append({
                             'id': lid,
-                            'title': l.get('title'),
+                            'title': l.get('title', 'Unknown'),
                             'category': cat_label,
                             'reason': 'Chưa kích hoạt trong file save' if cat_label == 'Grace' else 'Chưa bị tiêu diệt trong file save'
                         })
 
             # Detect items newly added from save:
-            newly_added_ids = matched_location_ids - existing_locs
-            newly_added_samples = [all_locs_dict[lid]['title'] for lid in list(newly_added_ids)[:12] if lid in all_locs_dict]
+            added_locs = matched_location_ids - existing_locs
+            newly_added_samples = [all_locs_dict[lid]['title'] for lid in list(added_locs)[:12] if lid in all_locs_dict]
 
             if merge_mode == 'override':
                 # Overwrite verified strict categories (Graces & Bosses) with current save reality
@@ -599,30 +581,77 @@ class MapGenieSyncEngine:
                     else:
                         kept_existing.add(lid)
 
-                matched_location_ids.update(kept_existing)
-                breakdown['existing_merged'] = {
-                    'count': len(kept_existing),
-                    'samples': [f"Giữ {len(kept_existing)} điểm từ file cũ (chế độ ghi đè {merge_mode})"]
-                }
+                final_location_ids = kept_existing | matched_location_ids
             else:
                 # Additive: preserve all old manual markings + add all newly detected save locations
-                matched_location_ids.update(existing_locs)
-                breakdown['existing_merged'] = {
-                    'count': len(existing_locs),
-                    'samples': [f"Gộp {len(existing_locs)} điểm từ file cũ (chế độ gộp bổ sung)"]
-                }
+                final_location_ids = existing_locs | matched_location_ids
 
             diff_log = {
                 'mode': merge_mode,
                 'old_count': len(existing_locs),
+                'new_count': len(final_location_ids),
                 'overridden_count': len(false_positives),
                 'overridden_items': false_positives,
-                'added_count': len(newly_added_ids),
+                'added_count': len(added_locs),
                 'added_samples': newly_added_samples
             }
+        else:
+            final_location_ids = set(matched_location_ids)
+            added_locs = set()
+
+        # 7. UNIFIED CATEGORY BREAKDOWN & METRICS
+        locs_by_id = {l['id']: l for l in self.maps_data.get(map_id, {}).get('locations', [])}
+        breakdown = {}
+
+        for cat_key, cat_label in CATEGORIES_DISPLAY:
+            cat_final = [lid for lid in final_location_ids if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
+            cat_old = [lid for lid in existing_locs if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
+            cat_added = [lid for lid in added_locs if get_category_group(locs_by_id.get(lid, {}).get('category_id')) == cat_key]
+
+            final_c = len(cat_final)
+            old_c = len(cat_old)
+            added_c = len(cat_added)
+
+            if final_c > 0 or old_c > 0:
+                sample_loc_ids = cat_added if cat_added else cat_final
+                samples = []
+                seen_titles = set()
+                for lid in sample_loc_ids:
+                    l = locs_by_id.get(lid)
+                    t = l.get('title') if l else None
+                    if t and t not in seen_titles:
+                        seen_titles.add(t)
+                        samples.append(t)
+                        if len(samples) >= 6:
+                            break
+
+                breakdown[cat_key] = {
+                    'title': cat_label,
+                    'count': final_c,
+                    'old_count': old_c,
+                    'added_count': added_c,
+                    'samples': samples
+                }
+
+        merge_info = {
+            'is_merged': bool(existing_fmg_data),
+            'mode': options.get('merge_mode', 'additive') if existing_fmg_data else None,
+            'old_count': len(existing_locs),
+            'final_count': len(final_location_ids),
+            'added_count': len(added_locs)
+        }
+
+        engine_stats = {
+            'itemlots': len(detected_itemlot_ids),
+            'unique_items': len(detected_unique_ids),
+            'graces': len(detected_grace_ids),
+            'bosses': len(detected_boss_ids),
+            'boss_drops': len(detected_boss_drops_ids),
+            'scarabs': len(detected_scarab_ids)
+        }
 
         # Build final FMG JSON payload
-        sorted_locations = sorted(list(matched_location_ids))
+        sorted_locations = sorted(list(final_location_ids))
         fmg_payload = {
             "version": 2,
             "gameId": 111,
@@ -645,6 +674,8 @@ class MapGenieSyncEngine:
             'map_name': "The Lands Between" if map_id == 413 else "Realm of Shadow",
             'total_locations_found': len(sorted_locations),
             'breakdown': breakdown,
+            'merge_info': merge_info,
+            'engine_stats': engine_stats,
             'diff_log': diff_log,
             'fmg_json': fmg_payload
         }
