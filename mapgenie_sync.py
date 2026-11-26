@@ -23,18 +23,20 @@ def norm_title(s: str) -> str:
     s = re.sub(r'\s+', ' ', s)
     return s
 
-def extract_title_candidates(s: str) -> list[str]:
+def extract_title_candidates(s: str, is_weapon: bool = False) -> list[str]:
     """
     Extracts all clean item name candidates from MapGenie composite titles.
-    Handles multipliers ('3x ', ' x4'), enhancement levels ('+8'),
+    Handles multipliers ('3x ', ' x4'), enhancement levels ('+8' on weapons only),
     and grouped items separated by '/', '&', or comma.
+    Preserves '+1', '+2', '+3' for talismans, accessories, and spells.
     """
     if not s:
         return []
     s = s.lower().strip()
     s = s.replace("’", "'").replace("`", "'")
     s = re.sub(r'^(ash of war:\s*)', '', s)
-    s = re.sub(r'\+\d+\b', '', s)
+    if is_weapon:
+        s = re.sub(r'\+\d+\b', '', s)
     parts = re.split(r'[/&,]', s)
     cleaned = []
     for part in parts:
@@ -265,6 +267,7 @@ class MapGenieSyncEngine:
         is_flag_active = slot_data['is_flag_active']
 
         # 1. MATCH SITES OF GRACE (100% Event Flags via BST)
+        active_grace_locs_list = []
         if options.get('sync_graces', True):
             for g in self.graces_ref:
                 if is_flag_active(g['flagId']):
@@ -280,8 +283,17 @@ class MapGenieSyncEngine:
                             matched_location_ids.add(l['id'])
                             detected_grace_ids.add(l['id'])
                             active_grace_titles.add(n_norm)
+                            active_grace_locs_list.append(l)
 
-        # 2. MATCH BOSSES (100% Defeat Flags)
+        # Helper: check if a pin is located in a visited region near an active grace
+        def is_near_active_grace(lat: float, lng: float, max_dist: float = 0.04) -> bool:
+            if not active_grace_locs_list:
+                return False
+            closest = min(active_grace_locs_list, key=lambda g: (float(g['latitude']) - lat)**2 + (float(g['longitude']) - lng)**2)
+            dist = math.sqrt((float(closest['latitude']) - lat)**2 + (float(closest['longitude']) - lng)**2)
+            return dist <= max_dist
+
+        # 2. MATCH BOSSES (100% Defeat Flags & Precision Spatial/Tile Resolution)
         if options.get('sync_bosses', True):
             for b in self.bosses_ref:
                 if is_flag_active(b['defeatFlagId']):
@@ -299,11 +311,48 @@ class MapGenieSyncEngine:
                             if clean_alnum(mg_t) == calnum:
                                 locs = mg_locs
                                 break
-                    if locs:
-                        for l in locs:
+                    if not locs: continue
+
+                    mid = b.get('mapId', '')
+                    # Case A: Exactly 1 pin with this boss title on this map
+                    if len(locs) == 1:
+                        l = locs[0]
+                        if is_near_active_grace(float(l['latitude']), float(l['longitude']), max_dist=0.04):
                             matched_location_ids.add(l['id'])
                             detected_boss_ids.add(l['id'])
                             active_boss_titles.add(n_norm)
+                    # Case B: Multiple duplicate pins with same title (Crucible Knight, Erdtree Avatar, Night's Cavalry, etc.)
+                    else:
+                        parts = mid.split('_')
+                        if len(parts) >= 3 and parts[0] == 'm60':
+                            # Overworld block map: match pin closest to (tx, ty) tile
+                            btx, bty = int(parts[1]), int(parts[2])
+                            scored = []
+                            for l in locs:
+                                lat, lng = float(l['latitude']), float(l['longitude'])
+                                if is_near_active_grace(lat, lng, max_dist=0.04):
+                                    mtx, mty = mg_to_overworld_tile(lat, lng)
+                                    tile_dist = abs(btx - mtx) + abs(bty - mty)
+                                    scored.append((tile_dist, l))
+                            scored.sort(key=lambda x: x[0])
+                            if scored and scored[0][0] <= 2:
+                                matched_location_ids.add(scored[0][1]['id'])
+                                detected_boss_ids.add(scored[0][1]['id'])
+                                active_boss_titles.add(n_norm)
+                        else:
+                            # Dungeon / underground: match pin closest to an active grace
+                            scored = []
+                            for l in locs:
+                                lat, lng = float(l['latitude']), float(l['longitude'])
+                                if is_near_active_grace(lat, lng, max_dist=0.04):
+                                    closest_g = min(active_grace_locs_list, key=lambda g: (float(g['latitude'])-lat)**2 + (float(g['longitude'])-lng)**2)
+                                    dist = math.sqrt((float(closest_g['latitude'])-lat)**2 + (float(closest_g['longitude'])-lng)**2)
+                                    scored.append((dist, l))
+                            scored.sort(key=lambda x: x[0])
+                            if scored:
+                                matched_location_ids.add(scored[0][1]['id'])
+                                detected_boss_ids.add(scored[0][1]['id'])
+                                active_boss_titles.add(n_norm)
 
         # 3. INVENTORY RESOLUTION & FEATURE 1: STRICT UNIQUE ITEM MATCHING
         common_pool = list(slot_data.get('common_items', []))
@@ -330,9 +379,22 @@ class MapGenieSyncEngine:
                 if not name and key == 'weapons':
                     name = self.names['weapons'].get(w_base)
                 if name:
-                    player_items[norm_title(name)] = name
+                    n_norm = norm_title(name)
+                    player_items[n_norm] = name
+                    # If good is upgraded spirit ash (e.g. 'Mimic Tear Ashes +10'), also register base name
+                    if key == 'goods':
+                        base_match = re.match(r'^(.*?)\s*\+\d+$', name)
+                        if base_match:
+                            player_items[norm_title(base_match.group(1))] = base_match.group(1)
 
-        # Include weapon-infused Ashes of War (gem_gaitem_handle resolved to SwordArtsParam)
+        # Include gems (0xc0000000 class) and weapon-infused Ashes of War
+        for it in all_pool:
+            if (it.get('handle', 0) & 0xF0000000) == 0xc0000000:
+                gem_id = it['id'] & 0x0FFFFFFF
+                sa = self.names['sword_arts'].get(gem_id // 100)
+                if sa:
+                    player_items[norm_title(sa)] = sa
+
         for sa_id in slot_data.get('weapon_gems', []):
             sa_name = self.names['sword_arts'].get(sa_id)
             if sa_name:
@@ -344,7 +406,8 @@ class MapGenieSyncEngine:
         for n_norm, locs in items_idx.items():
             raw_name = player_items.get(n_norm)
             if not raw_name:
-                candidates = extract_title_candidates(n_norm)
+                is_wep = locs[0]['category_id'] in WEAPON_CATS if locs else False
+                candidates = extract_title_candidates(n_norm, is_weapon=is_wep)
                 for c in candidates:
                     if c in player_items:
                         raw_name = player_items[c]
@@ -374,9 +437,12 @@ class MapGenieSyncEngine:
                 if cid in CONSUMABLE_CATS and not options.get('sync_consumables', True): continue
                 if cid in SCARAB_CATS and not options.get('sync_scarabs', True): continue
 
-                matched_location_ids.add(l['id'])
-                if len(locs) == 1:
-                    detected_unique_ids.add(l['id'])
+                lat, lng = float(l['latitude']), float(l['longitude'])
+                # Only mark if located within a visited area
+                if is_near_active_grace(lat, lng, max_dist=0.04):
+                    matched_location_ids.add(l['id'])
+                    if len(locs) == 1:
+                        detected_unique_ids.add(l['id'])
 
         # 3b. GESTURE RESOLUTION (Cat 5707)
         detected_gesture_ids = set()
@@ -391,45 +457,50 @@ class MapGenieSyncEngine:
         for l in gesture_locs:
             t_norm = norm_title(l['title'])
             if t_norm in owned_gestures_set or clean_alnum(t_norm) in {clean_alnum(g) for g in owned_gestures_set}:
-                matched_location_ids.add(l['id'])
-                detected_gesture_ids.add(l['id'])
+                lat, lng = float(l['latitude']), float(l['longitude'])
+                if is_near_active_grace(lat, lng, max_dist=0.04):
+                    matched_location_ids.add(l['id'])
+                    detected_gesture_ids.add(l['id'])
 
         # 4. FEATURE 2 (CÁCH 2): SPATIAL COORDINATE MAPPING (Bản đồ hóa Event Flag theo Tọa độ Không Gian)
         if options.get('spatial_mapping', True):
             all_locs = self.maps_data.get(map_id, {}).get('locations', [])
 
             # A. Sacred Tears (Cat 5678): Proximity to activated Church Sites of Grace (< 0.003 deg, ~200m)
-            if options.get('sync_consumables', True) and graces_list:
+            if options.get('sync_consumables', True) and active_grace_locs_list:
                 tears = [l for l in all_locs if l.get('category_id') == 5678]
                 for t in tears:
                     if t['id'] in matched_location_ids: continue
                     t_lat, t_lng = float(t['latitude']), float(t['longitude'])
-                    closest = min(graces_list, key=lambda g: (float(g['latitude']) - t_lat)**2 + (float(g['longitude']) - t_lng)**2)
+                    closest = min(active_grace_locs_list, key=lambda g: (float(g['latitude']) - t_lat)**2 + (float(g['longitude']) - t_lng)**2)
                     dist = math.sqrt((float(closest['latitude']) - t_lat)**2 + (float(closest['longitude']) - t_lng)**2)
                     if dist < 0.003 and norm_title(closest['title']) in active_grace_titles:
                         matched_location_ids.add(t['id'])
                         detected_spatial_ids.add(t['id'])
 
-            # B. Boss Drop Materials & Rewards (Ancient Dragon Stones, Seeds, Memory Stones)
-            boss_reward_cats = {5685, 6026, 5683, 5725, 5722, 5723}
-            for l in [l for l in all_locs if l.get('category_id') in boss_reward_cats]:
-                if l['id'] in matched_location_ids: continue
-                cid = l['category_id']
-                if cid in MATERIAL_CATS and not options.get('sync_materials', True): continue
-                if cid in CONSUMABLE_CATS and not options.get('sync_consumables', True): continue
-                if cid in KEY_ITEM_CATS and not options.get('sync_key_items', True): continue
+            # B. Boss Drop Materials & Rewards: ONLY within 100m of a confirmed defeated boss or active grace
+            locs_by_id = {l['id']: l for l in all_locs}
+            boss_reward_cats = {5685, 6026, 5725, 5722, 5723}
+            if detected_boss_ids:
+                defeated_boss_locs = [locs_by_id[bid] for bid in detected_boss_ids if bid in locs_by_id]
+                for l in [l for l in all_locs if l.get('category_id') in boss_reward_cats]:
+                    if l['id'] in matched_location_ids: continue
+                    cid = l['category_id']
+                    if cid in MATERIAL_CATS and not options.get('sync_materials', True): continue
+                    if cid in CONSUMABLE_CATS and not options.get('sync_consumables', True): continue
+                    if cid in KEY_ITEM_CATS and not options.get('sync_key_items', True): continue
 
-                desc = norm_title(l.get('description', ''))
-                for b_norm in active_boss_titles:
-                    if b_norm in desc or any(w in desc for w in b_norm.split() if len(w) > 5):
-                        matched_location_ids.add(l['id'])
-                        detected_spatial_ids.add(l['id'])
-                        detected_boss_drops_ids.add(l['id'])
-                        break
+                    l_lat, l_lng = float(l['latitude']), float(l['longitude'])
+                    for b_loc in defeated_boss_locs:
+                        dist = math.sqrt((float(b_loc['latitude']) - l_lat)**2 + (float(b_loc['longitude']) - l_lng)**2)
+                        if dist < 0.0015:
+                            matched_location_ids.add(l['id'])
+                            detected_spatial_ids.add(l['id'])
+                            detected_boss_drops_ids.add(l['id'])
+                            break
 
             # C. Grace Vicinity World Pickups: Materials & Consumables (< 0.0012 deg, ~60m)
-            # Pickups around unlocked Graces are mapped to their real categories (materials / consumables)
-            if graces_list:
+            if active_grace_locs_list:
                 vicinity_cats = set()
                 if options.get('sync_materials', True):
                     vicinity_cats.update(MATERIAL_CATS)
@@ -441,7 +512,7 @@ class MapGenieSyncEngine:
                     t_norm = norm_title(l['title'])
                     if t_norm in player_items:
                         l_lat, l_lng = float(l['latitude']), float(l['longitude'])
-                        closest = min(graces_list, key=lambda g: (float(g['latitude']) - l_lat)**2 + (float(g['longitude']) - l_lng)**2)
+                        closest = min(active_grace_locs_list, key=lambda g: (float(g['latitude']) - l_lat)**2 + (float(g['longitude']) - l_lng)**2)
                         dist = math.sqrt((float(closest['latitude']) - l_lat)**2 + (float(closest['longitude']) - l_lng)**2)
                         if dist < 0.0012 and norm_title(closest['title']) in active_grace_titles:
                             matched_location_ids.add(l['id'])
@@ -454,6 +525,8 @@ class MapGenieSyncEngine:
                 matched_items = [l for l in all_locs if l['id'] in matched_location_ids and l.get('category_id') in (WEAPON_CATS | TALISMAN_CATS | SPELL_CATS | ASH_CATS | KEY_ITEM_CATS)]
                 for inv in invaders:
                     i_lat, i_lng = float(inv['latitude']), float(inv['longitude'])
+                    if not is_near_active_grace(i_lat, i_lng, max_dist=0.04):
+                        continue
                     for itm in matched_items:
                         dist = math.sqrt((float(itm['latitude']) - i_lat)**2 + (float(itm['longitude']) - i_lng)**2)
                         if dist < 0.0015:
@@ -463,10 +536,9 @@ class MapGenieSyncEngine:
                             break
 
             # E. Dungeons with Unlocked Entrance Grace (< 0.002 deg, ~100m)
-            active_grace_locs = [l for l in all_locs if l.get('category_id') == 5658 and norm_title(l['title']) in active_grace_titles]
             for d in [l for l in all_locs if l.get('category_id') == 5655 and l['id'] not in matched_location_ids]:
                 d_lat, d_lng = float(d['latitude']), float(d['longitude'])
-                for g in active_grace_locs:
+                for g in active_grace_locs_list:
                     dist = math.sqrt((float(g['latitude']) - d_lat)**2 + (float(g['longitude']) - d_lng)**2)
                     if dist < 0.002:
                         matched_location_ids.add(d['id'])
@@ -474,8 +546,8 @@ class MapGenieSyncEngine:
                         break
 
             # F. Evergaols with Defeated Boss (< 0.0012 deg, ~60m)
-            if options.get('sync_bosses', True):
-                active_boss_locs = [l for l in all_locs if l.get('category_id') in BOSS_CATS and norm_title(l['title']) in active_boss_titles]
+            if options.get('sync_bosses', True) and detected_boss_ids:
+                active_boss_locs = [locs_by_id[bid] for bid in detected_boss_ids if bid in locs_by_id]
                 for eg in [l for l in all_locs if l.get('category_id') == 5660 and l['id'] not in matched_location_ids]:
                     e_lat, e_lng = float(eg['latitude']), float(eg['longitude'])
                     for b in active_boss_locs:
@@ -486,10 +558,11 @@ class MapGenieSyncEngine:
                             break
 
             # G. Imp Seal Statues Opened (proximity to cleared items/graces < 0.0008 deg, ~40m)
-            locs_by_id = {l['id']: l for l in all_locs}
             matched_current = [locs_by_id[mid] for mid in matched_location_ids if mid in locs_by_id]
             for imp in [l for l in all_locs if l.get('category_id') == 5667 and l['id'] not in matched_location_ids]:
                 i_lat, i_lng = float(imp['latitude']), float(imp['longitude'])
+                if not is_near_active_grace(i_lat, i_lng, max_dist=0.04):
+                    continue
                 for ml in matched_current:
                     dist = math.sqrt((float(ml['latitude']) - i_lat)**2 + (float(ml['longitude']) - i_lng)**2)
                     if dist < 0.0008:
@@ -503,7 +576,7 @@ class MapGenieSyncEngine:
                 t_norm = norm_title(l['title'])
                 if t_norm in player_items:
                     l_lat, l_lng = float(l['latitude']), float(l['longitude'])
-                    for g in active_grace_locs:
+                    for g in active_grace_locs_list:
                         dist = math.sqrt((float(g['latitude']) - l_lat)**2 + (float(g['longitude']) - l_lng)**2)
                         if dist < 0.0015:
                             matched_location_ids.add(l['id'])
@@ -537,10 +610,10 @@ class MapGenieSyncEngine:
                 detected_boss_ids.add(164659)
 
             # K. Discovered Merchants (Cat 5694): Visited if within 300m of an activated Grace
-            if active_grace_locs:
+            if active_grace_locs_list:
                 for m in [l for l in all_locs if l.get('category_id') == 5694 and l['id'] not in matched_location_ids]:
                     m_lat, m_lng = float(m['latitude']), float(m['longitude'])
-                    for g in active_grace_locs:
+                    for g in active_grace_locs_list:
                         dist = math.sqrt((float(g['latitude']) - m_lat)**2 + (float(g['longitude']) - m_lng)**2)
                         if dist < 0.003: # ~200m
                             matched_location_ids.add(m['id'])
@@ -548,7 +621,7 @@ class MapGenieSyncEngine:
                             break
 
             # L. Items Sold by Merchants (Cookbooks, notes, equipment, pots) in player_items
-            merchant_locs = [l for l in all_locs if l.get('category_id') == 5694]
+            merchant_locs = [l for l in all_locs if l.get('category_id') == 5694 and l['id'] in matched_location_ids]
             merchant_sold_cats = {5676, 5686, 6032, 6038, 5688, 5689, 5690, 5673}
             for l in [l for l in all_locs if l.get('category_id') in merchant_sold_cats and l['id'] not in matched_location_ids]:
                 candidates = extract_title_candidates(l['title'])
@@ -578,7 +651,12 @@ class MapGenieSyncEngine:
                 lat = float(l['latitude'])
                 lng = float(l['longitude'])
 
-                candidates = extract_title_candidates(l['title'])
+                # Boundary check: ItemLot pickups only valid in regions near active graces
+                if not is_near_active_grace(lat, lng, max_dist=0.035):
+                    continue
+
+                is_wep = cid in WEAPON_CATS
+                candidates = extract_title_candidates(l['title'], is_weapon=is_wep)
                 has_item = any(c in player_items for c in candidates)
 
                 # Overworld sector matching (Area 10, lat between 0.50 and 0.95)
@@ -612,44 +690,109 @@ class MapGenieSyncEngine:
                         matched_location_ids.add(lid)
                         detected_itemlot_ids.add(lid)
 
-        # 6. SMART MERGE WITH EXISTING FMG EXPORT & DIFF LOG (INVERTED PERSPECTIVE: SAVE BASE + EXTRA FROM OLD)
+        # 6. SMART MERGE WITH EXISTING FMG EXPORT & DIFF LOG (SUPPORT V2 & V3 + SANITIZE MODE)
         diff_log = None
         existing_locs = set()
         extra_from_old = set()
 
         if existing_fmg_data:
-            existing_locs = set(existing_fmg_data.get('data', {}).get('locationIds', []))
-            merge_mode = options.get('merge_mode', 'additive') # 'additive' or 'override'
+            # Handle both v2 (data.locationIds) and v3 (games['111'].locations) schemas
+            if 'games' in existing_fmg_data and str(111) in existing_fmg_data['games']:
+                loc_list = existing_fmg_data['games'][str(111)].get('locations', [])
+                existing_locs = set(loc_list)
+            elif 'data' in existing_fmg_data and 'locationIds' in existing_fmg_data['data']:
+                existing_locs = set(existing_fmg_data['data']['locationIds'])
+
+            merge_mode = options.get('merge_mode', 'sanitize') # 'sanitize', 'override', or 'additive'
             all_locs_dict = {l['id']: l for l in self.maps_data.get(map_id, {}).get('locations', [])}
             verified_strict_cats = GRACE_CATS | BOSS_CATS
 
-            # Detect false positives in old manual file:
-            false_positives = []
-            for lid in sorted(list(existing_locs)):
-                l = all_locs_dict.get(lid)
-                if l and l.get('category_id') in verified_strict_cats:
-                    if lid not in matched_location_ids:
-                        cat_label = 'Grace' if l.get('category_id') in GRACE_CATS else 'Boss'
-                        false_positives.append({
-                            'id': lid,
-                            'title': l.get('title', 'Unknown'),
-                            'category': cat_label,
-                            'reason': 'Chưa kích hoạt trong file save' if cat_label == 'Grace' else 'Chưa bị tiêu diệt trong file save'
-                        })
+            purged_items = []
 
-            if merge_mode == 'override':
-                # Overwrite verified strict categories (Graces & Bosses) with current save reality
+            if merge_mode == 'sanitize':
+                # SANITIZE MODE: Clean all false positives from old file based on ground truth save data
                 kept_existing = set()
-                for lid in existing_locs:
+                for lid in sorted(list(existing_locs)):
+                    l = all_locs_dict.get(lid)
+                    if not l:
+                        # Unknown ID or different map, keep safely
+                        kept_existing.add(lid)
+                        continue
+
+                    cid = l.get('category_id')
+                    lat, lng = float(l['latitude']), float(l['longitude'])
+                    title = l.get('title', 'Unknown')
+
+                    # 1. Grace not active in save
+                    if cid in GRACE_CATS:
+                        if lid not in matched_location_ids:
+                            purged_items.append({
+                                'id': lid, 'title': title, 'category': 'Grace',
+                                'reason': 'Chưa kích hoạt trong file save'
+                            })
+                            continue
+
+                    # 2. Boss not defeated in save
+                    if cid in BOSS_CATS:
+                        if lid not in matched_location_ids:
+                            purged_items.append({
+                                'id': lid, 'title': title, 'category': 'Trùm/Tinh Anh',
+                                'reason': 'Chưa bị tiêu diệt trong file save'
+                            })
+                            continue
+
+                    # 3. Pin in unvisited region (no active graces within ~2.5km)
+                    if not is_near_active_grace(lat, lng, max_dist=0.04):
+                        if "Roundtable Hold" not in title and "Table of Lost Grace" not in title:
+                            purged_items.append({
+                                'id': lid, 'title': title, 'category': 'Vùng chưa mở',
+                                'reason': 'Nằm trong khu vực chưa từng đặt chân tới (chưa mở Grace)'
+                            })
+                            continue
+
+                    # 4. Unique equipment/talisman/ash/spell not owned by player
+                    if cid in (TALISMAN_CATS | ASH_CATS | SPELL_CATS):
+                        n_norm = norm_title(title)
+                        if n_norm not in player_items and clean_alnum(n_norm) not in {clean_alnum(k) for k in player_items}:
+                            purged_items.append({
+                                'id': lid, 'title': title, 'category': 'Vật phẩm độc nhất',
+                                'reason': 'Chưa sở hữu trong túi đồ hoặc file save'
+                            })
+                            continue
+
+                    kept_existing.add(lid)
+
+                final_location_ids = kept_existing | matched_location_ids
+
+            elif merge_mode == 'override':
+                # STRICT OVERRIDE: Overwrite graces & bosses with current save reality
+                kept_existing = set()
+                for lid in sorted(list(existing_locs)):
                     l = all_locs_dict.get(lid)
                     if l and l.get('category_id') in verified_strict_cats:
                         if lid in matched_location_ids:
                             kept_existing.add(lid)
+                        else:
+                            cat_label = 'Grace' if l.get('category_id') in GRACE_CATS else 'Trùm/Tinh Anh'
+                            purged_items.append({
+                                'id': lid, 'title': l.get('title', 'Unknown'), 'category': cat_label,
+                                'reason': 'Chưa kích hoạt trong save' if cat_label == 'Grace' else 'Chưa bị tiêu diệt trong save'
+                            })
                     else:
                         kept_existing.add(lid)
                 final_location_ids = kept_existing | matched_location_ids
+
             else:
-                # Additive: preserve all old manual markings + add all newly detected save locations
+                # ADDITIVE: Preserve all old manual markings + add newly detected locations
+                for lid in sorted(list(existing_locs)):
+                    l = all_locs_dict.get(lid)
+                    if l and l.get('category_id') in verified_strict_cats:
+                        if lid not in matched_location_ids:
+                            cat_label = 'Grace' if l.get('category_id') in GRACE_CATS else 'Trùm/Tinh Anh'
+                            purged_items.append({
+                                'id': lid, 'title': l.get('title', 'Unknown'), 'category': cat_label,
+                                'reason': 'Chưa hoàn thành trong save (vẫn giữ do chọn Additive)'
+                            })
                 final_location_ids = existing_locs | matched_location_ids
 
             # Distinct points contributed by old file (not present in new save scan):
@@ -662,8 +805,8 @@ class MapGenieSyncEngine:
                 'old_file_total': len(existing_locs),
                 'extra_from_old_count': len(extra_from_old),
                 'final_count': len(final_location_ids),
-                'overridden_count': len(false_positives),
-                'overridden_items': false_positives,
+                'overridden_count': len(purged_items),
+                'overridden_items': purged_items,
                 'extra_samples': extra_samples
             }
         else:
@@ -707,7 +850,7 @@ class MapGenieSyncEngine:
 
         merge_info = {
             'is_merged': bool(existing_fmg_data),
-            'mode': options.get('merge_mode', 'additive') if existing_fmg_data else None,
+            'mode': options.get('merge_mode', 'sanitize') if existing_fmg_data else None,
             'save_count': len(matched_location_ids),
             'extra_from_old_count': len(extra_from_old),
             'final_count': len(final_location_ids),

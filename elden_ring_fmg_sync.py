@@ -27,7 +27,7 @@ def main():
     parser.add_argument("--map", type=int, default=413, choices=[413, 638], help="Map ID: 413 (The Lands Between) hoặc 638 (Realm of Shadow)")
     parser.add_argument("--user", type=int, default=7764114, help="User ID MapGenie (mặc định 7764114)")
     parser.add_argument("--merge", type=str, default=None, help="File FMG JSON cũ để gộp dữ liệu")
-    parser.add_argument("--merge-mode", type=str, choices=["additive", "override"], default="additive", help="Chế độ gộp: 'additive' (gộp bổ sung) hoặc 'override' (ghi đè 100%% Grace & Boss)")
+    parser.add_argument("--merge-mode", type=str, choices=["sanitize", "override", "additive"], default="sanitize", help="Chế độ gộp: 'sanitize' (khử sạch điểm sai / unvisited / trùm chưa hạ), 'override' (ghi đè Grace & Boss), 'additive' (gộp bổ sung)")
     parser.add_argument("--output", type=str, default=None, help="File JSON xuất ra")
     parser.add_argument("--no-materials", action="store_true", help="Vô hiệu hóa quét vật liệu (Materials: đá rèn, hoa hầm mộ, thảo mộc hiếm)")
     parser.add_argument("--no-consumables", action="store_true", help="Vô hiệu hóa quét vật phẩm dùng một lần (Consumables: Runes, Rune Arcs, Ammunition)")
@@ -122,19 +122,26 @@ def main():
 
     if res.get('diff_log'):
         diff = res['diff_log']
-        mode_str = "GỘP BỔ SUNG (ADDITIVE)" if diff['mode'] == 'additive' else "GHI ĐÈ ĐỘC NHẤT (OVERRIDE)"
+        if diff['mode'] == 'sanitize':
+            mode_str = "LỌC SẠCH & KHỬ SAI (SANITIZE)"
+        elif diff['mode'] == 'override':
+            mode_str = "GHI ĐÈ ĐỘC NHẤT (OVERRIDE)"
+        else:
+            mode_str = "GỘP BỔ SUNG (ADDITIVE)"
         print("\n" + "=" * 50)
         print(f"NHẬT KÝ SO SÁNH & SAI KHÁC ({mode_str}):")
-        print(f"  - Quét từ file Save mới: {diff['save_count']} vị trí")
+        print(f"  - Quét chuẩn xác từ file Save mới: {diff['save_count']} vị trí")
         print(f"  - Bổ sung từ file FMG cũ: +{diff['extra_from_old_count']} vị trí khác (Tổng file cũ: {diff['old_file_total']})")
         print(f"  - Tổng số vị trí hoàn thành sau gộp: {diff['final_count']}")
         if diff['overridden_count'] > 0:
-            if diff['mode'] == 'override':
-                print(f"  - [GHI ĐÈ] Đã loại bỏ {diff['overridden_count']} mục bản cũ đánh dấu nhầm (chưa xong trong save):")
+            if diff['mode'] in ('sanitize', 'override'):
+                print(f"  - [ĐÃ LOẠI BỎ] Đã phát hiện và xóa bỏ {diff['overridden_count']} mục bản cũ đánh dấu nhầm (chưa hoàn thành / vùng chưa mở):")
             else:
                 print(f"  - [CẢNH BÁO] Phát hiện {diff['overridden_count']} mục bản cũ đánh dấu nhầm (vẫn giữ do chọn Additive):")
-            for itm in diff['overridden_items']:
+            for itm in diff['overridden_items'][:30]:
                 print(f"    * [{itm['category']}] {itm['title']} (ID: {itm['id']}) - {itm['reason']}")
+            if len(diff['overridden_items']) > 30:
+                print(f"    * ... và {len(diff['overridden_items']) - 30} mục khác đã được lọc bỏ sạch sẽ.")
         else:
             print("  - Bản cũ không có mục độc nhất nào bị đánh dấu nhầm.")
         print("=" * 50)

@@ -946,17 +946,24 @@
             <label style="font-size: 12px; font-weight: 600; color: var(--gold-light);">Phương thức kết hợp dữ liệu:</label>
             <div style="display: flex; flex-direction: column; gap: 8px;">
               <label style="font-size: 12px; display: flex; align-items: flex-start; gap: 8px; cursor: pointer; color: var(--text-main);">
-                <input type="radio" name="mergeModeRadio" value="additive" checked style="margin-top: 2px;">
+                <input type="radio" name="mergeModeRadio" value="sanitize" checked style="margin-top: 2px;">
                 <div>
-                  <strong>🌟 Gộp Bổ Sung (Additive Union - Khuyên dùng)</strong>:
-                  <div style="color: var(--text-muted); font-size: 11px;">Giữ 100% các điểm thủ công cũ (Landmark, ghi chú, thảo mộc, bọ, v.v.) + Bổ sung toàn bộ điểm mới từ Save Game.</div>
+                  <strong>🧹 Lọc Sạch & Khử Sai (Sanitize - Khuyên dùng)</strong>:
+                  <div style="color: var(--text-muted); font-size: 11px;">Tự động phát hiện và xóa bỏ toàn bộ các điểm đánh dấu nhầm (Trùm chưa hạ, Grace chưa mở, vùng chưa tới Farum/Haligtree, bùa +1/+2 chưa nhặt) khỏi file cũ, chỉ giữ lại các điểm ghi chú hợp lệ và đồng bộ chuẩn xác theo thực tế file Save.</div>
                 </div>
               </label>
               <label style="font-size: 12px; display: flex; align-items: flex-start; gap: 8px; cursor: pointer; color: var(--text-main);">
                 <input type="radio" name="mergeModeRadio" value="override" style="margin-top: 2px;">
                 <div>
-                  <strong>🎯 Ghi Đè Độc Nhất (Strict 100% Override)</strong>:
-                  <div style="color: var(--text-muted); font-size: 11px;">Giữ điểm thủ công tỉ mỉ, nhưng với các mục độc nhất (Điểm ân điển Grace, Trùm Boss) sẽ ghi đè chuẩn xác theo tiến trình thực tế của file save.</div>
+                  <strong>🎯 Ghi Đè Độc Nhất (Strict Override)</strong>:
+                  <div style="color: var(--text-muted); font-size: 11px;">Chỉ ghi đè Grace và Boss theo thực tế file save, giữ nguyên toàn bộ các điểm khác.</div>
+                </div>
+              </label>
+              <label style="font-size: 12px; display: flex; align-items: flex-start; gap: 8px; cursor: pointer; color: var(--text-main);">
+                <input type="radio" name="mergeModeRadio" value="additive" style="margin-top: 2px;">
+                <div>
+                  <strong>🌟 Gộp Bổ Sung (Additive Union)</strong>:
+                  <div style="color: var(--text-muted); font-size: 11px;">Giữ nguyên 100% tất cả các điểm cũ không xóa bất kỳ điểm nào + bổ sung điểm mới từ save.</div>
                 </div>
               </label>
             </div>
@@ -1236,16 +1243,20 @@
       reader.onload = (e) => {
         try {
           const parsed = JSON.parse(e.target.result);
-          if (!parsed || !parsed.data || !Array.isArray(parsed.data.locationIds)) {
-            throw new Error('File JSON không đúng cấu trúc FMG (cần version 2 và data.locationIds)!');
+          let locCount = 0;
+          if (parsed && parsed.games && parsed.games['111'] && Array.isArray(parsed.games['111'].locations)) {
+            locCount = parsed.games['111'].locations.length;
+          } else if (parsed && parsed.data && Array.isArray(parsed.data.locationIds)) {
+            locCount = parsed.data.locationIds.length;
+          } else {
+            throw new Error('File JSON không đúng cấu trúc FMG (hỗ trợ version 2 và version 3)!');
           }
           loadedExistingFmgData = parsed;
-          const locCount = parsed.data.locationIds.length;
           fmgDropText.innerHTML = `✅ Đã nạp file cũ: <strong>${file.name}</strong>`;
           fmgLoadedBadge.style.display = 'block';
-          fmgLoadedBadge.textContent = `📁 Tìm thấy ${locCount} điểm đã đánh dấu trong file cũ.`;
+          fmgLoadedBadge.textContent = `📁 Tìm thấy ${locCount.toLocaleString()} điểm đã đánh dấu trong file cũ.`;
           mergeModeSelectArea.style.display = 'flex';
-          mergeStatusBadge.textContent = `Đã nạp (${locCount} điểm)`;
+          mergeStatusBadge.textContent = `Đã nạp (${locCount.toLocaleString()} điểm)`;
           mergeStatusBadge.className = 'feature-badge badge-gold';
 
           // Auto-fill userId and mapId if present
@@ -1263,7 +1274,7 @@
             });
           }
 
-          showToast(`Đã nạp file FMG cũ thành công (${locCount} vị trí)!`);
+          showToast(`Đã nạp file FMG cũ thành công (${locCount.toLocaleString()} vị trí)!`);
         } catch (err) {
           showToast('Lỗi đọc file: ' + err.message);
         }
@@ -1427,15 +1438,29 @@
         const diff = data.diff_log;
         diffSection.style.display = 'flex';
         const modeBadge = document.getElementById('diffModeBadge');
-        modeBadge.textContent = diff.mode === 'override' ? '🎯 GHI ĐÈ ĐỘC NHẤT (OVERRIDE)' : '🌟 GỘP BỔ SUNG (ADDITIVE)';
-        modeBadge.className = diff.mode === 'override' ? 'feature-badge badge-gold' : 'feature-badge badge-cyan';
+        if (diff.mode === 'sanitize') {
+          modeBadge.textContent = '🧹 LỌC SẠCH & KHỬ SAI (SANITIZE)';
+          modeBadge.className = 'feature-badge badge-gold';
+        } else if (diff.mode === 'override') {
+          modeBadge.textContent = '🎯 GHI ĐÈ ĐỘC NHẤT (OVERRIDE)';
+          modeBadge.className = 'feature-badge badge-cyan';
+        } else {
+          modeBadge.textContent = '🌟 GỘP BỔ SUNG (ADDITIVE)';
+          modeBadge.className = 'feature-badge badge-cyan';
+        }
 
         const summaryEl = document.getElementById('diffSummaryText');
-        if (diff.mode === 'override') {
+        if (diff.mode === 'sanitize') {
+          summaryEl.innerHTML = `
+            Đang áp dụng chế độ <strong>Lọc Sạch & Khử Sai (Sanitize)</strong>:
+            Lấy <strong>${diff.save_count.toLocaleString()} vị trí quét từ Save</strong> làm chuẩn thực tế + giữ lại <strong>${diff.extra_from_old_count.toLocaleString()} vị trí thủ công hợp lệ</strong> từ file cũ.
+            ${diff.overridden_count > 0 ? `<br><span style="color: #4ade80;">✅ Đã phát hiện và loại bỏ triệt để <strong>${diff.overridden_count.toLocaleString()} mục đánh dấu nhầm</strong> (Trùm chưa hạ, Grace chưa mở, vùng chưa tới Farum/Haligtree, bùa/tro tàn chưa nhặt) để bản đồ hoàn toàn sạch sẽ.</span>` : ''}
+          `;
+        } else if (diff.mode === 'override') {
           summaryEl.innerHTML = `
             Đang áp dụng chế độ <strong>Ghi Đè Độc Nhất (Override)</strong>:
             Lấy <strong>${diff.save_count.toLocaleString()} vị trí quét từ Save</strong> làm chuẩn thực tế + bổ sung <strong>+${diff.extra_from_old_count.toLocaleString()} vị trí thủ công khác</strong> từ file cũ.
-            ${diff.overridden_count > 0 ? `<br><span style="color: #f87171;">⚠️ Đã ghi đè loại bỏ ${diff.overridden_count} mục độc nhất (Trùm/Grace) mà file cũ đánh dấu nhầm.</span>` : ''}
+            ${diff.overridden_count > 0 ? `<br><span style="color: #f87171;">⚠️ Đã ghi đè loại bỏ ${diff.overridden_count.toLocaleString()} mục độc nhất (Trùm/Grace) mà file cũ đánh dấu nhầm.</span>` : ''}
           `;
         } else {
           summaryEl.innerHTML = `
@@ -1450,19 +1475,22 @@
         overriddenContainer.innerHTML = '';
         if (diff.overridden_count > 0) {
           overriddenList.style.display = 'flex';
+          const titleNotice = diff.mode === 'sanitize' ? '✅ Các mục đã được phát hiện đánh dấu nhầm và ĐÃ ĐƯỢC XÓA BỎ khỏi bản đồ:' : '⚠️ Các mục bản cũ đã đánh dấu nhầm:';
+          overriddenList.querySelector('div').innerHTML = `<span>${diff.mode === 'sanitize' ? '🧹' : '⚠️'}</span> ${titleNotice} (${diff.overridden_count.toLocaleString()} mục)`;
           diff.overridden_items.forEach(itm => {
             const row = document.createElement('div');
             row.style.display = 'flex';
             row.style.alignItems = 'center';
             row.style.justifyContent = 'space-between';
-            row.style.background = 'rgba(239, 68, 68, 0.08)';
-            row.style.border = '1px solid rgba(239, 68, 68, 0.2)';
+            row.style.background = diff.mode === 'sanitize' ? 'rgba(74, 222, 128, 0.08)' : 'rgba(239, 68, 68, 0.08)';
+            row.style.border = diff.mode === 'sanitize' ? '1px solid rgba(74, 222, 128, 0.2)' : '1px solid rgba(239, 68, 68, 0.2)';
             row.style.borderRadius = '4px';
             row.style.padding = '6px 10px';
             row.style.fontSize = '12px';
+            const actionText = diff.mode === 'additive' ? '➔ <em>Vẫn giữ</em>' : '➔ <strong style="color: #4ade80;">Đã xóa bỏ</strong>';
             row.innerHTML = `
-              <span style="color: #fca5a5; font-weight: 600;">[${itm.category}] ${itm.title} (ID ${itm.id})</span>
-              <span style="color: var(--text-muted); font-size: 11px;">${itm.reason} ${diff.mode === 'override' ? '➔ <strong style="color: #4ade80;">Đã bỏ chọn</strong>' : '➔ <em>Vẫn giữ</em>'}</span>
+              <span style="color: ${diff.mode === 'sanitize' ? '#86efac' : '#fca5a5'}; font-weight: 600;">[${itm.category}] ${itm.title} (ID ${itm.id})</span>
+              <span style="color: var(--text-muted); font-size: 11px;">${itm.reason} ${actionText}</span>
             `;
             overriddenContainer.appendChild(row);
           });
